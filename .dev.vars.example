@@ -1,0 +1,10 @@
+# Local development only. Copy to .dev.vars and replace every value.
+# Never commit .dev.vars. Production values are Worker secrets.
+#
+# Generate real values with: npm run auth:generate
+APP_ENV=development
+AUTH_TOTP_SECRET=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
+AUTH_SESSION_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY
+AUTH_USER_EMAIL=owner@example.com
+AUTH_USER_NAME=Local Owner
+AUTH_SESSION_TTL_SECONDS=2592000

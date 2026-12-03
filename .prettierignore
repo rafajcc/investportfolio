@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-dry-run
+.wrangler
+coverage
+package-lock.json
+src/infrastructure/db/migrations

@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "portfolio-control-center",
+  "main": "src/http/index.ts",
+  "compatibility_date": "2026-11-29",
+  "upload_source_maps": true,
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "portfolio-control-center-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "src/infrastructure/db/migrations",
+    },
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1,
+  },
+  "vars": {
+    "APP_ENV": "production",
+    "APP_VERSION": "0.1.0",
+    "BASE_CURRENCY": "EUR",
+    "AUTH_SESSION_TTL_SECONDS": "2592000",
+  },
+}
