@@ -1,0 +1,168 @@
+import { Hono } from 'hono';
+import type { AppEnv } from '../types';
+import { createDb } from '../../infrastructure/db/client';
+import { requireSession } from '../middleware/auth';
+import { requireParam, parseBody, parseQuery } from '../lib/validation';
+import { DomainError } from '../../domain/errors';
+import {
+  correctionSchema,
+  createAccountSchema,
+  createAssetSchema,
+  createPortfolioSchema,
+  createTransactionSchema,
+  ledgerQuerySchema,
+  transactionQuerySchema,
+  updateAssetSchema,
+  updatePortfolioSchema,
+  upsertValuationSchema,
+} from '../dto/finance';
+import {
+  createAccount,
+  createPortfolio,
+  editPortfolio,
+  getAccounts,
+  getPortfolios,
+} from '../../application/portfolio-service';
+import { createAsset, editAsset, getAssets } from '../../application/asset-service';
+import {
+  correctTransaction,
+  createTransaction,
+  getLedgerSnapshot,
+  getTransactions,
+} from '../../application/transaction-service';
+import { getValuations, upsertValuation } from '../../application/valuation-service';
+import type { PortfolioDetail } from '../../shared/finance-contracts';
+
+export const financeRoutes = new Hono<AppEnv>();
+
+financeRoutes.use('*', requireSession);
+
+financeRoutes.get('/portfolios', async (c) => {
+  const db = createDb(c.env.DB);
+  return c.json(await getPortfolios(db, c.get('user').id));
+});
+
+financeRoutes.post('/portfolios', async (c) => {
+  const db = createDb(c.env.DB);
+  const input = await parseBody(c, createPortfolioSchema);
+  const portfolio = await createPortfolio(db, c.get('user').id, input, new Date().toISOString());
+  return c.json(portfolio, 201);
+});
+
+financeRoutes.get('/portfolios/:portfolioId', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const portfolios = await getPortfolios(db, c.get('user').id);
+  const portfolio = portfolios.find((entry) => entry.id === portfolioId);
+  if (!portfolio) {
+    throw new DomainError('NOT_FOUND', 'Portfolio not found.');
+  }
+  const accounts = await getAccounts(db, c.get('user').id, portfolioId);
+  const response: PortfolioDetail = { portfolio, accounts };
+  return c.json(response);
+});
+
+financeRoutes.patch('/portfolios/:portfolioId', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const input = await parseBody(c, updatePortfolioSchema);
+  return c.json(
+    await editPortfolio(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
+  );
+});
+
+financeRoutes.get('/portfolios/:portfolioId/accounts', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  return c.json(await getAccounts(db, c.get('user').id, portfolioId));
+});
+
+financeRoutes.post('/portfolios/:portfolioId/accounts', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const input = await parseBody(c, createAccountSchema);
+  return c.json(
+    await createAccount(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
+    201,
+  );
+});
+
+financeRoutes.get('/assets', async (c) => {
+  const db = createDb(c.env.DB);
+  return c.json(await getAssets(db));
+});
+
+financeRoutes.post('/assets', async (c) => {
+  const db = createDb(c.env.DB);
+  const input = await parseBody(c, createAssetSchema);
+  return c.json(await createAsset(db, c.get('user').id, input, new Date().toISOString()), 201);
+});
+
+financeRoutes.patch('/assets/:assetId', async (c) => {
+  const db = createDb(c.env.DB);
+  const assetId = requireParam(c, 'assetId');
+  const input = await parseBody(c, updateAssetSchema);
+  return c.json(await editAsset(db, c.get('user').id, assetId, input, new Date().toISOString()));
+});
+
+financeRoutes.get('/portfolios/:portfolioId/transactions', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const filters = parseQuery(c, transactionQuerySchema);
+  return c.json(await getTransactions(db, c.get('user').id, portfolioId, filters));
+});
+
+financeRoutes.post('/portfolios/:portfolioId/transactions', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const input = await parseBody(c, createTransactionSchema);
+  return c.json(
+    await createTransaction(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
+    201,
+  );
+});
+
+financeRoutes.post(
+  '/portfolios/:portfolioId/transactions/:transactionId/corrections',
+  async (c) => {
+    const db = createDb(c.env.DB);
+    const portfolioId = requireParam(c, 'portfolioId');
+    const transactionId = requireParam(c, 'transactionId');
+    const input = await parseBody(c, correctionSchema);
+    return c.json(
+      await correctTransaction(
+        db,
+        c.get('user').id,
+        portfolioId,
+        transactionId,
+        input,
+        new Date().toISOString(),
+      ),
+      201,
+    );
+  },
+);
+
+financeRoutes.get('/portfolios/:portfolioId/ledger', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const query = parseQuery(c, ledgerQuerySchema);
+  return c.json(await getLedgerSnapshot(db, c.get('user').id, portfolioId, query.asOf));
+});
+
+financeRoutes.get('/portfolios/:portfolioId/valuations', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const query = parseQuery(c, ledgerQuerySchema);
+  return c.json(await getValuations(db, c.get('user').id, portfolioId, query.asOf));
+});
+
+financeRoutes.post('/portfolios/:portfolioId/valuations', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const input = await parseBody(c, upsertValuationSchema);
+  return c.json(
+    await upsertValuation(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
+    201,
+  );
+});

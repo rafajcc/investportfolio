@@ -1,0 +1,190 @@
+import { DomainError } from '../domain/errors';
+import { newId } from '../domain/ids';
+import { assertCurrency } from '../domain/money';
+import type { Database } from '../infrastructure/db/client';
+import {
+  insertAccount,
+  insertAudit,
+  insertPortfolio,
+  listAccounts,
+  listPortfolios,
+  updatePortfolio,
+} from '../infrastructure/db/repositories/finance-repository';
+import type { AccountType } from '../shared/finance-contracts';
+import { ACCOUNT_TYPES } from '../shared/finance-contracts';
+import { requireOwnedPortfolio } from './access';
+import { toAccount, toPortfolio } from './mappers';
+
+export interface CreatePortfolioInput {
+  name: string;
+  baseCurrency?: string;
+  fiscalYearStart?: string;
+}
+
+export interface UpdatePortfolioInput {
+  name?: string;
+  baseCurrency?: string;
+  fiscalYearStart?: string;
+  isArchived?: boolean;
+}
+
+export interface CreateAccountInput {
+  name: string;
+  institution?: string | null;
+  accountType?: AccountType;
+  currency?: string;
+  externalRef?: string | null;
+}
+
+function requireName(value: string | undefined, field: string): string {
+  const name = value?.trim();
+  if (!name) {
+    throw new DomainError('VALIDATION_ERROR', `${field} is required.`);
+  }
+  return name;
+}
+
+function requireFiscalYearStart(value: string): string {
+  if (!/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/u.test(value)) {
+    throw new DomainError('VALIDATION_ERROR', 'Fiscal year start must use MM-DD.');
+  }
+  return value;
+}
+
+function optionalText(value: string | null | undefined): string | null {
+  const text = value?.trim();
+  return text ? text : null;
+}
+
+export async function getPortfolios(db: Database, userId: string) {
+  return (await listPortfolios(db, userId)).map(toPortfolio);
+}
+
+export async function createPortfolio(
+  db: Database,
+  userId: string,
+  input: CreatePortfolioInput,
+  nowIso: string,
+) {
+  const row = await insertPortfolio(db, {
+    id: newId(),
+    ownerUserId: userId,
+    name: requireName(input.name, 'Portfolio name'),
+    baseCurrency: assertCurrency(
+      (input.baseCurrency ?? 'EUR').trim().toUpperCase(),
+      'base currency',
+    ),
+    fiscalYearStart: requireFiscalYearStart(input.fiscalYearStart ?? '01-01'),
+    isArchived: false,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+
+  await insertAudit(db, {
+    id: newId(),
+    userId,
+    action: 'portfolio.create',
+    entityType: 'portfolio',
+    entityId: row.id,
+    metadata: null,
+    createdAt: nowIso,
+  });
+
+  return toPortfolio(row);
+}
+
+export async function editPortfolio(
+  db: Database,
+  userId: string,
+  portfolioId: string,
+  input: UpdatePortfolioInput,
+  nowIso: string,
+) {
+  await requireOwnedPortfolio(db, portfolioId, userId);
+  const values: {
+    name?: string;
+    baseCurrency?: string;
+    fiscalYearStart?: string;
+    isArchived?: boolean;
+    updatedAt: string;
+  } = { updatedAt: nowIso };
+
+  if (input.name !== undefined) {
+    values.name = requireName(input.name, 'Portfolio name');
+  }
+  if (input.baseCurrency !== undefined) {
+    values.baseCurrency = assertCurrency(input.baseCurrency.trim().toUpperCase(), 'base currency');
+  }
+  if (input.fiscalYearStart !== undefined) {
+    values.fiscalYearStart = requireFiscalYearStart(input.fiscalYearStart);
+  }
+  if (input.isArchived !== undefined) {
+    values.isArchived = input.isArchived;
+  }
+
+  const row = await updatePortfolio(db, portfolioId, values);
+  if (!row) {
+    throw new DomainError('NOT_FOUND', 'Portfolio not found.');
+  }
+
+  await insertAudit(db, {
+    id: newId(),
+    userId,
+    action: 'portfolio.update',
+    entityType: 'portfolio',
+    entityId: portfolioId,
+    metadata: null,
+    createdAt: nowIso,
+  });
+
+  return toPortfolio(row);
+}
+
+export async function getAccounts(db: Database, userId: string, portfolioId: string) {
+  await requireOwnedPortfolio(db, portfolioId, userId);
+  return (await listAccounts(db, portfolioId)).map(toAccount);
+}
+
+export async function createAccount(
+  db: Database,
+  userId: string,
+  portfolioId: string,
+  input: CreateAccountInput,
+  nowIso: string,
+) {
+  const portfolio = await requireOwnedPortfolio(db, portfolioId, userId);
+  const accountType = input.accountType ?? 'broker';
+  if (!(ACCOUNT_TYPES as readonly string[]).includes(accountType)) {
+    throw new DomainError('VALIDATION_ERROR', 'Unsupported financial account type.');
+  }
+
+  const currency = assertCurrency(
+    (input.currency ?? portfolio.baseCurrency).trim().toUpperCase(),
+    'account currency',
+  );
+
+  const row = await insertAccount(db, {
+    id: newId(),
+    portfolioId,
+    name: requireName(input.name, 'Account name'),
+    institution: optionalText(input.institution),
+    accountType,
+    currency,
+    externalRef: optionalText(input.externalRef),
+    isArchived: false,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+
+  await insertAudit(db, {
+    id: newId(),
+    userId,
+    action: 'account.create',
+    entityType: 'financial_account',
+    entityId: row.id,
+    metadata: JSON.stringify({ portfolioId }),
+    createdAt: nowIso,
+  });
+
+  return toAccount(row);
+}

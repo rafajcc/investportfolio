@@ -6,7 +6,9 @@ import { securityHeadersMiddleware } from './middleware/security-headers';
 import { csrfMiddleware } from './middleware/csrf';
 import { healthRoutes } from './routes/health';
 import { authRoutes } from './routes/auth';
+import { financeRoutes } from './routes/finance';
 import { AuthConfigurationError } from '../infrastructure/auth/auth-service';
+import { DomainError } from '../domain/errors';
 
 export const app = new Hono<AppEnv>();
 
@@ -16,6 +18,7 @@ app.use('/api/*', csrfMiddleware);
 
 app.route('/api/health', healthRoutes);
 app.route('/api/auth', authRoutes);
+app.route('/api', financeRoutes);
 
 app.notFound((c) => {
   const pathname = new URL(c.req.url).pathname;
@@ -30,7 +33,24 @@ app.notFound((c) => {
   return c.text('Not found', 404);
 });
 
+function domainStatus(code: DomainError['code']): 400 | 404 | 409 | 422 {
+  switch (code) {
+    case 'NOT_FOUND':
+      return 404;
+    case 'CONFLICT':
+      return 409;
+    case 'INSUFFICIENT_LOTS':
+      return 422;
+    default:
+      return 400;
+  }
+}
+
 app.onError((error, c) => {
+  if (error instanceof DomainError) {
+    return apiError(c, domainStatus(error.code), error.code, error.message);
+  }
+
   const isConfigurationError = error instanceof AuthConfigurationError;
   const status = isConfigurationError ? 503 : 500;
   const code = isConfigurationError ? 'AUTH_NOT_CONFIGURED' : 'INTERNAL_ERROR';

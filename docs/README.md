@@ -1,8 +1,10 @@
 # Investment Portfolio Control Center — Architecture Documentation
 
-Status: **Phase 0 implemented and locally verified**. The infrastructure skeleton, authentication gate,
-D1 schema and tests exist; no financial logic, providers, dashboard or market data are implemented yet.
-See [14-phase-0.md](./14-phase-0.md) for the as-built record.
+Status: **Phase 1 implemented and locally verified**. The infrastructure skeleton, authentication gate,
+append-only ledger, account-scoped FIFO engine, multi-currency cash, manual valuations, positions, API
+and functional UI exist. No market-data provider, automatic price, TWR, XIRR, chart or importer is
+implemented yet. See [14-phase-0.md](./14-phase-0.md) and [15-phase-1.md](./15-phase-1.md) for the
+as-built records.
 
 This documentation set describes a private, single-user (multiuser-ready) investment portfolio
 control center that runs entirely on free Cloudflare plans with **0 € recurring infrastructure and
@@ -26,6 +28,7 @@ service cost**, **no credit card**, and **no paid plan or trial**.
 | 12  | [12-dependencies.md](./12-dependencies.md)                       | Verified dependency compatibility              |
 | 13  | [13-authentication.md](./13-authentication.md)                   | Self-hosted TOTP + session cookie design       |
 | 14  | [14-phase-0.md](./14-phase-0.md)                                 | What was actually built and verified in Ph 0   |
+| 15  | [15-phase-1.md](./15-phase-1.md)                                 | What was actually built and verified in Ph 1   |
 
 ## One-paragraph summary
 

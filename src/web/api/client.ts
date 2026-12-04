@@ -5,6 +5,15 @@ import type {
   LogoutResponse,
   SessionResponse,
 } from '../../shared/contracts';
+import type {
+  Asset,
+  AssetValuation,
+  FinancialAccount,
+  LedgerSnapshot,
+  LedgerTransaction,
+  Portfolio,
+  PortfolioDetail,
+} from '../../shared/finance-contracts';
 
 export type ApiResult<T> =
   | { ok: true; status: number; data: T }
@@ -87,4 +96,100 @@ export const api = {
     }),
 
   health: () => request<HealthResponse>('/api/health'),
+
+  portfolios: () => request<Portfolio[]>('/api/portfolios'),
+
+  portfolio: (portfolioId: string) =>
+    request<PortfolioDetail>(`/api/portfolios/${encodeURIComponent(portfolioId)}`),
+
+  createPortfolio: (body: { name: string; baseCurrency?: string; fiscalYearStart?: string }) =>
+    request<Portfolio>('/api/portfolios', { method: 'POST', body: JSON.stringify(body) }),
+
+  updatePortfolio: (
+    portfolioId: string,
+    body: {
+      name?: string;
+      baseCurrency?: string;
+      fiscalYearStart?: string;
+      isArchived?: boolean;
+    },
+  ) =>
+    request<Portfolio>(`/api/portfolios/${encodeURIComponent(portfolioId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  createAccount: (
+    portfolioId: string,
+    body: {
+      name: string;
+      institution?: string;
+      accountType?: string;
+      currency?: string;
+      externalRef?: string;
+    },
+  ) =>
+    request<FinancialAccount>(`/api/portfolios/${encodeURIComponent(portfolioId)}/accounts`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  assets: () => request<Asset[]>('/api/assets'),
+
+  createAsset: (body: {
+    name: string;
+    assetType: string;
+    ticker?: string;
+    isin?: string;
+    market?: string;
+    country?: string;
+    quoteCurrency?: string;
+    sector?: string;
+    industry?: string;
+    isManualValuation?: boolean;
+    notes?: string;
+  }) => request<Asset>('/api/assets', { method: 'POST', body: JSON.stringify(body) }),
+
+  transactions: (portfolioId: string) =>
+    request<LedgerTransaction[]>(`/api/portfolios/${encodeURIComponent(portfolioId)}/transactions`),
+
+  createTransaction: (portfolioId: string, body: Record<string, unknown>) =>
+    request<LedgerTransaction>(`/api/portfolios/${encodeURIComponent(portfolioId)}/transactions`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  createCorrection: (portfolioId: string, transactionId: string, body: Record<string, unknown>) =>
+    request<LedgerTransaction>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/transactions/${encodeURIComponent(
+        transactionId,
+      )}/corrections`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  ledger: (portfolioId: string, asOf?: string) =>
+    request<LedgerSnapshot>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/ledger${
+        asOf ? `?asOf=${encodeURIComponent(asOf)}` : ''
+      }`,
+    ),
+
+  valuations: (portfolioId: string) =>
+    request<AssetValuation[]>(`/api/portfolios/${encodeURIComponent(portfolioId)}/valuations`),
+
+  upsertValuation: (
+    portfolioId: string,
+    body: {
+      assetId: string;
+      valuationDate: string;
+      unitPrice: string;
+      currency?: string;
+      fxRateToBase?: string;
+      note?: string;
+    },
+  ) =>
+    request<AssetValuation>(`/api/portfolios/${encodeURIComponent(portfolioId)}/valuations`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };

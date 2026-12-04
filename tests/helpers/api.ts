@@ -60,7 +60,10 @@ export async function loginWithTotp(): Promise<string> {
 export function tamperSessionToken(cookie: string): string {
   const [name, token] = cookie.split('=', 2);
   const parts = token!.split('.');
-  const signature = parts[2]!;
-  parts[2] = `${signature.slice(0, -1)}${signature.endsWith('A') ? 'B' : 'A'}`;
+  // Flip a character in the signed payload. Tampering the trailing base64url
+  // character of the signature is unreliable because its low bits can decode
+  // to the same HMAC bytes.
+  const payload = parts[1]!;
+  parts[1] = `${payload.startsWith('A') ? 'B' : 'A'}${payload.slice(1)}`;
   return `${name}=${parts.join('.')}`;
 }

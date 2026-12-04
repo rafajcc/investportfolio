@@ -1,0 +1,213 @@
+export const ASSET_TYPES = [
+  'stock',
+  'etf',
+  'mutual_fund',
+  'bond',
+  'cash',
+  'pension',
+  'deposit',
+  'physical_gold',
+  'real_estate',
+  'other',
+] as const;
+
+export type AssetType = (typeof ASSET_TYPES)[number];
+
+export const ACCOUNT_TYPES = ['broker', 'bank', 'cash', 'pension', 'other'] as const;
+
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+
+export const LEDGER_TRANSACTION_TYPES = [
+  'BUY',
+  'SELL',
+  'DIVIDEND',
+  'DEPOSIT',
+  'WITHDRAWAL',
+  'FEE',
+  'TAX',
+  'FX_CONVERSION',
+  'ADJUSTMENT',
+] as const;
+
+export type LedgerTransactionType = (typeof LEDGER_TRANSACTION_TYPES)[number];
+
+export interface Portfolio {
+  id: string;
+  name: string;
+  baseCurrency: string;
+  fiscalYearStart: string;
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FinancialAccount {
+  id: string;
+  portfolioId: string;
+  name: string;
+  institution: string | null;
+  accountType: AccountType;
+  currency: string;
+  externalRef: string | null;
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Asset {
+  id: string;
+  name: string;
+  assetType: AssetType;
+  ticker: string | null;
+  isin: string | null;
+  market: string | null;
+  country: string | null;
+  quoteCurrency: string;
+  sector: string | null;
+  industry: string | null;
+  isManualValuation: boolean;
+  isActive: boolean;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AssetValuation {
+  id: string;
+  portfolioId: string;
+  assetId: string;
+  assetName: string | null;
+  valuationDate: string;
+  unitPrice: string;
+  currency: string;
+  fxRateToBase: string;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LedgerTransaction {
+  id: string;
+  portfolioId: string;
+  accountId: string;
+  assetId: string | null;
+  type: LedgerTransactionType;
+  tradeDate: string;
+  settlementDate: string | null;
+  quantity: string | null;
+  unitPrice: string | null;
+  grossAmount: string;
+  commission: string;
+  taxes: string;
+  withholdingTax: string;
+  /** Signed total cash movement; for a dividend this is the net amount. */
+  cashEffect: string;
+  /** Alias exposed by the API for dividend/UI clarity. */
+  netAmount: string;
+  currency: string;
+  fxRateToBase: string;
+  fxRateDate: string;
+  fxTargetCurrency: string | null;
+  fxTargetAmount: string | null;
+  fxRate: string | null;
+  baseCurrency: string;
+  note: string | null;
+  externalRef: string | null;
+  correctionOf: string | null;
+  createdAt: string;
+}
+
+export interface Lot {
+  id: string;
+  portfolioId: string;
+  accountId: string;
+  assetId: string;
+  openTransactionId: string;
+  acquiredDate: string;
+  currency: string;
+  quantityOriginal: string;
+  quantityRemaining: string;
+  unitCost: string;
+  totalCost: string;
+  remainingCost: string;
+  fxRateToBase: string;
+  baseUnitCost: string;
+  baseTotalCost: string;
+  baseRemainingCost: string;
+  sourceType: 'BUY' | 'ADJUSTMENT';
+}
+
+export interface LotConsumption {
+  id: string;
+  transactionId: string;
+  lotId: string;
+  portfolioId: string;
+  accountId: string;
+  assetId: string;
+  currency: string;
+  acquiredDate: string;
+  disposedDate: string;
+  quantity: string;
+  costBasis: string;
+  proceeds: string;
+  realizedGain: string;
+  baseCostBasis: string;
+  baseProceeds: string;
+  baseRealizedGain: string;
+  reason: 'sale' | 'adjustment';
+}
+
+export interface PositionValuation {
+  unitPrice: string;
+  currency: string;
+  fxRateToBase: string;
+  asOf: string;
+  source: string;
+}
+
+export interface Position {
+  portfolioId: string;
+  assetId: string;
+  assetName: string | null;
+  assetTicker: string | null;
+  accountId: string | null;
+  accountName: string | null;
+  scope: 'portfolio' | 'account';
+  currency: string;
+  quantity: string;
+  totalAcquisitionCost: string;
+  remainingFifoCost: string;
+  averageUnitCost: string;
+  realizedResult: string;
+  baseTotalAcquisitionCost: string;
+  baseRemainingFifoCost: string;
+  baseRealizedResult: string;
+  unrealizedResult: string | null;
+  baseUnrealizedResult: string | null;
+  valuation: PositionValuation | null;
+}
+
+export interface CashBucket {
+  portfolioId: string;
+  accountId: string;
+  accountName: string | null;
+  currency: string;
+  balance: string;
+  /** Historical base-currency cost basis, not a current FX market value. */
+  baseCostBasis: string;
+  negative: boolean;
+}
+
+export interface LedgerSnapshot {
+  positions: Position[];
+  accountPositions: Position[];
+  cash: CashBucket[];
+  lots: Lot[];
+  consumptions: LotConsumption[];
+  warnings: string[];
+}
+
+export interface PortfolioDetail {
+  portfolio: Portfolio;
+  accounts: FinancialAccount[];
+}

@@ -1,0 +1,1590 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import type { SessionResponse } from '../../shared/contracts';
+import {
+  ASSET_TYPES,
+  LEDGER_TRANSACTION_TYPES,
+  type AccountType,
+  type Asset,
+  type AssetValuation,
+  type LedgerSnapshot,
+  type LedgerTransaction,
+  type LedgerTransactionType,
+  type Portfolio,
+  type PortfolioDetail,
+} from '../../shared/finance-contracts';
+import { api, type ApiResult } from '../api/client';
+
+interface DashboardPageProps {
+  session: SessionResponse;
+  onLogout: () => Promise<void>;
+  onLogoutAll: () => Promise<void>;
+  onSessionExpired: () => void;
+}
+
+const CREATABLE_TYPES = LEDGER_TRANSACTION_TYPES.filter((type) => type !== 'ADJUSTMENT');
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function displayMoney(value: string | null | undefined, currency: string): string {
+  if (value === null || value === undefined || value === '') {
+    return '—';
+  }
+  const negative = value.startsWith('-');
+  const unsigned = negative ? value.slice(1) : value;
+  const [integer = '0', fraction = ''] = unsigned.split('.');
+  const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/gu, ',');
+  const decimals = fraction.padEnd(2, '0').slice(0, 2);
+  return `${negative ? '−' : ''}${grouped}.${decimals} ${currency}`;
+}
+
+function displayQuantity(value: string | null): string {
+  return value === null || value === '' ? '—' : value;
+}
+
+function formatDate(value: string): string {
+  const [year, month, day] = value.split('-');
+  return year && month && day ? `${day}/${month}/${year}` : value;
+}
+
+interface TransactionFormState {
+  type: LedgerTransactionType;
+  tradeDate: string;
+  accountId: string;
+  assetId: string;
+  currency: string;
+  quantity: string;
+  unitPrice: string;
+  grossAmount: string;
+  commission: string;
+  taxes: string;
+  withholdingTax: string;
+  fxRateToBase: string;
+  fxTargetCurrency: string;
+  fxRate: string;
+  note: string;
+}
+
+function blankTransaction(currency = 'EUR'): TransactionFormState {
+  return {
+    type: 'BUY',
+    tradeDate: today(),
+    accountId: '',
+    assetId: '',
+    currency,
+    quantity: '',
+    unitPrice: '',
+    grossAmount: '',
+    commission: '',
+    taxes: '',
+    withholdingTax: '',
+    fxRateToBase: '',
+    fxTargetCurrency: '',
+    fxRate: '',
+    note: '',
+  };
+}
+
+function nonEmpty(value: string): string | undefined {
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+export function DashboardPage({
+  session,
+  onLogout,
+  onLogoutAll,
+  onSessionExpired,
+}: DashboardPageProps) {
+  const [portfolios, setPortfolios] = useState<Portfolio[]>([]);
+  const [selectedId, setSelectedId] = useState('');
+  const [detail, setDetail] = useState<PortfolioDetail | null>(null);
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [ledger, setLedger] = useState<LedgerSnapshot | null>(null);
+  const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
+  const [valuations, setValuations] = useState<AssetValuation[]>([]);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [positionScope, setPositionScope] = useState<'portfolio' | 'account'>('portfolio');
+  const [correctionId, setCorrectionId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const [portfolioForm, setPortfolioForm] = useState({ name: '', baseCurrency: 'EUR' });
+  const [accountForm, setAccountForm] = useState({
+    name: '',
+    institution: '',
+    accountType: 'broker' as AccountType,
+    currency: 'EUR',
+  });
+  const [assetForm, setAssetForm] = useState({
+    name: '',
+    assetType: 'stock',
+    ticker: '',
+    isin: '',
+    market: '',
+    country: '',
+    quoteCurrency: 'EUR',
+    sector: '',
+    isManualValuation: false,
+  });
+  const [txForm, setTxForm] = useState<TransactionFormState>(blankTransaction());
+  const [valuationForm, setValuationForm] = useState({
+    assetId: '',
+    valuationDate: today(),
+    unitPrice: '',
+    fxRateToBase: '',
+    note: '',
+  });
+
+  const selectedPortfolio = portfolios.find((portfolio) => portfolio.id === selectedId) ?? null;
+  const baseCurrency = selectedPortfolio?.baseCurrency ?? 'EUR';
+
+  const finish = useCallback(
+    async <T,>(result: ApiResult<T>, success?: string): Promise<T | null> => {
+      if (!result.ok) {
+        if (result.status === 401) {
+          onSessionExpired();
+        } else {
+          setError(result.error);
+        }
+        return null;
+      }
+      setError('');
+      if (success) {
+        setNotice(success);
+      }
+      return result.data;
+    },
+    [onSessionExpired],
+  );
+
+  const loadPortfolios = useCallback(async () => {
+    const result = await api.portfolios();
+    const data = await finish(result);
+    if (!data) {
+      setStatus('error');
+      return;
+    }
+    setPortfolios(data);
+    setSelectedId((current) => {
+      if (current && data.some((portfolio) => portfolio.id === current)) {
+        return current;
+      }
+      return data[0]?.id ?? '';
+    });
+    setStatus('ready');
+  }, [finish]);
+
+  const loadAssets = useCallback(async () => {
+    const data = await finish(await api.assets());
+    if (data) {
+      setAssets(data);
+    }
+  }, [finish]);
+
+  const loadPortfolioData = useCallback(
+    async (portfolioId: string) => {
+      setStatus('loading');
+      const [detailResult, ledgerResult, transactionResult, valuationResult] = await Promise.all([
+        api.portfolio(portfolioId),
+        api.ledger(portfolioId),
+        api.transactions(portfolioId),
+        api.valuations(portfolioId),
+      ]);
+
+      const detailData = await finish(detailResult);
+      const ledgerData = await finish(ledgerResult);
+      const transactionData = await finish(transactionResult);
+      const valuationData = await finish(valuationResult);
+
+      if (!detailData || !ledgerData || !transactionData || !valuationData) {
+        setStatus('error');
+        return;
+      }
+
+      setDetail(detailData);
+      setLedger(ledgerData);
+      setTransactions(transactionData);
+      setValuations(valuationData);
+      setAccountForm((current) => ({
+        ...current,
+        currency: current.currency === 'EUR' ? detailData.portfolio.baseCurrency : current.currency,
+      }));
+      setTxForm((current) => ({
+        ...current,
+        accountId: detailData.accounts.some((account) => account.id === current.accountId)
+          ? current.accountId
+          : (detailData.accounts[0]?.id ?? ''),
+      }));
+      setStatus('ready');
+    },
+    [finish],
+  );
+
+  useEffect(() => {
+    void loadPortfolios();
+    void loadAssets();
+  }, [loadPortfolios, loadAssets]);
+
+  useEffect(() => {
+    if (selectedId) {
+      void loadPortfolioData(selectedId);
+    } else {
+      setDetail(null);
+      setLedger(null);
+      setTransactions([]);
+      setValuations([]);
+    }
+  }, [selectedId, loadPortfolioData]);
+
+  const refreshPortfolio = async (message: string) => {
+    if (!selectedId) {
+      return;
+    }
+    await loadPortfolioData(selectedId);
+    setNotice(message);
+  };
+
+  const handleCreatePortfolio = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    const data = await finish(
+      await api.createPortfolio({
+        name: portfolioForm.name,
+        baseCurrency: portfolioForm.baseCurrency,
+      }),
+    );
+    if (data) {
+      setPortfolioForm({ name: '', baseCurrency: 'EUR' });
+      setNotice('Portfolio created.');
+      await loadPortfolios();
+      setSelectedId(data.id);
+    }
+    setBusy(false);
+  };
+
+  const handleArchive = async () => {
+    if (!selectedPortfolio) {
+      return;
+    }
+    setBusy(true);
+    await finish(
+      await api.updatePortfolio(selectedPortfolio.id, {
+        isArchived: !selectedPortfolio.isArchived,
+      }),
+    );
+    await loadPortfolios();
+    await refreshPortfolio(
+      selectedPortfolio.isArchived ? 'Portfolio restored.' : 'Portfolio archived.',
+    );
+    setBusy(false);
+  };
+
+  const handleCreateAccount = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedId) {
+      return;
+    }
+    setBusy(true);
+    const data = await finish(
+      await api.createAccount(selectedId, {
+        name: accountForm.name,
+        institution: nonEmpty(accountForm.institution),
+        accountType: accountForm.accountType,
+        currency: accountForm.currency,
+      }),
+    );
+    if (data) {
+      setAccountForm((current) => ({ ...current, name: '', institution: '' }));
+      await refreshPortfolio('Financial account created.');
+    }
+    setBusy(false);
+  };
+
+  const handleCreateAsset = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    const data = await finish(
+      await api.createAsset({
+        name: assetForm.name,
+        assetType: assetForm.assetType,
+        ticker: nonEmpty(assetForm.ticker),
+        isin: nonEmpty(assetForm.isin),
+        market: nonEmpty(assetForm.market),
+        country: nonEmpty(assetForm.country),
+        quoteCurrency: assetForm.quoteCurrency,
+        sector: nonEmpty(assetForm.sector),
+        isManualValuation: assetForm.isManualValuation,
+      }),
+    );
+    if (data) {
+      setAssetForm((current) => ({
+        ...current,
+        name: '',
+        ticker: '',
+        isin: '',
+        market: '',
+        country: '',
+        sector: '',
+      }));
+      await loadAssets();
+      setValuationForm((current) => ({ ...current, assetId: data.id }));
+      setNotice('Asset created in the catalog.');
+    }
+    setBusy(false);
+  };
+
+  const handleCreateTransaction = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedId) {
+      return;
+    }
+
+    const payload: Record<string, unknown> = {
+      type: txForm.type,
+      tradeDate: txForm.tradeDate,
+      accountId: txForm.accountId || detail?.accounts[0]?.id || '',
+      currency: txForm.currency,
+    };
+
+    if (txForm.fxRateToBase.trim() !== '') payload.fxRateToBase = txForm.fxRateToBase.trim();
+    if (txForm.note.trim() !== '') payload.note = txForm.note.trim();
+
+    if (txForm.type === 'BUY' || txForm.type === 'SELL') {
+      payload.assetId = txForm.assetId;
+      payload.quantity = txForm.quantity.trim();
+      payload.unitPrice = txForm.unitPrice.trim();
+      if (txForm.commission.trim() !== '') payload.commission = txForm.commission.trim();
+      if (txForm.taxes.trim() !== '') payload.taxes = txForm.taxes.trim();
+    } else if (txForm.type === 'DIVIDEND') {
+      payload.assetId = txForm.assetId;
+      payload.grossAmount = txForm.grossAmount.trim();
+      if (txForm.withholdingTax.trim() !== '') {
+        payload.withholdingTax = txForm.withholdingTax.trim();
+      }
+      if (txForm.taxes.trim() !== '') payload.taxes = txForm.taxes.trim();
+    } else if (txForm.type === 'FX_CONVERSION') {
+      payload.grossAmount = txForm.grossAmount.trim();
+      payload.fxTargetCurrency = txForm.fxTargetCurrency.trim();
+      payload.fxRate = txForm.fxRate.trim();
+    } else {
+      payload.grossAmount = txForm.grossAmount.trim();
+    }
+
+    setBusy(true);
+    const data = await finish(
+      await api.createTransaction(selectedId, payload),
+      'Transaction appended to the ledger.',
+    );
+    if (data) {
+      setTxForm((current) => ({
+        ...blankTransaction(current.currency),
+        accountId: current.accountId,
+        tradeDate: current.tradeDate,
+      }));
+      await loadPortfolioData(selectedId);
+    }
+    setBusy(false);
+  };
+
+  const handleCorrection = async (transactionId: string, payload: Record<string, unknown>) => {
+    if (!selectedId) {
+      return;
+    }
+    setBusy(true);
+    const data = await finish(
+      await api.createCorrection(selectedId, transactionId, payload),
+      'Correction recorded as an append-only adjustment.',
+    );
+    if (data) {
+      setCorrectionId(null);
+      await loadPortfolioData(selectedId);
+    }
+    setBusy(false);
+  };
+
+  const handleValuation = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedId || !valuationForm.assetId) {
+      return;
+    }
+    const asset = assets.find((entry) => entry.id === valuationForm.assetId);
+    const payload: {
+      assetId: string;
+      valuationDate: string;
+      unitPrice: string;
+      currency?: string;
+      fxRateToBase?: string;
+      note?: string;
+    } = {
+      assetId: valuationForm.assetId,
+      valuationDate: valuationForm.valuationDate,
+      unitPrice: valuationForm.unitPrice,
+      currency: asset?.quoteCurrency ?? baseCurrency,
+    };
+    if (valuationForm.fxRateToBase.trim() !== '') {
+      payload.fxRateToBase = valuationForm.fxRateToBase.trim();
+    }
+    if (valuationForm.note.trim() !== '') {
+      payload.note = valuationForm.note.trim();
+    }
+
+    setBusy(true);
+    const data = await finish(
+      await api.upsertValuation(selectedId, payload),
+      'Manual valuation saved.',
+    );
+    if (data) {
+      setValuationForm((current) => ({ ...current, unitPrice: '', note: '' }));
+      await loadPortfolioData(selectedId);
+    }
+    setBusy(false);
+  };
+
+  const positions = useMemo(() => {
+    if (!ledger) {
+      return [];
+    }
+    return positionScope === 'portfolio' ? ledger.positions : ledger.accountPositions;
+  }, [ledger, positionScope]);
+
+  const heldPositions = positions.filter((position) => position.quantity !== '0');
+  const needsAsset = txForm.type === 'BUY' || txForm.type === 'SELL' || txForm.type === 'DIVIDEND';
+  const needsQuantity = txForm.type === 'BUY' || txForm.type === 'SELL';
+  const needsGross =
+    txForm.type === 'DIVIDEND' ||
+    txForm.type === 'DEPOSIT' ||
+    txForm.type === 'WITHDRAWAL' ||
+    txForm.type === 'FEE' ||
+    txForm.type === 'TAX' ||
+    txForm.type === 'FX_CONVERSION';
+  const accounts = detail?.accounts ?? [];
+  const archived = selectedPortfolio?.isArchived ?? false;
+
+  const handleAssetSelection = (assetId: string) => {
+    const asset = assets.find((entry) => entry.id === assetId);
+    setTxForm((current) => ({
+      ...current,
+      assetId,
+      currency: asset?.quoteCurrency ?? current.currency,
+    }));
+  };
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-brand">
+          <span className="brand-mark small-mark" aria-hidden="true">
+            PCC
+          </span>
+          <div>
+            <p className="topbar-title">Portfolio Control Center</p>
+            <p className="muted tiny">Ledger, FIFO and multi-currency cash</p>
+          </div>
+        </div>
+        <div className="topbar-actions">
+          <label className="portfolio-select">
+            <span className="muted tiny">Portfolio</span>
+            <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+              <option value="">Select…</option>
+              {portfolios.map((portfolio) => (
+                <option key={portfolio.id} value={portfolio.id}>
+                  {portfolio.name}
+                  {portfolio.isArchived ? ' (archived)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="user-chip" title={session.user.email}>
+            {session.user.displayName ?? session.user.email}
+          </span>
+          <button type="button" className="button ghost" onClick={() => void onLogoutAll()}>
+            Sign out everywhere
+          </button>
+          <button type="button" className="button ghost" onClick={() => void onLogout()}>
+            Sign out
+          </button>
+        </div>
+      </header>
+
+      <main className="content">
+        <section className="hero">
+          <div>
+            <p className="eyebrow">Phase 1 · Ledger core</p>
+            <h1>{selectedPortfolio?.name ?? 'Your portfolios'}</h1>
+            <p className="muted hero-copy">
+              Append-only transactions, account-scoped FIFO, derived cash per currency and manual
+              valuations. No market data is fetched and no price is invented.
+            </p>
+          </div>
+          <div className="hero-pills">
+            <span className="status-pill">Base {baseCurrency}</span>
+            <span className={`status-pill ${archived ? '' : 'ok'}`}>
+              {archived ? 'Archived' : status === 'ready' ? 'Ledger loaded' : 'Loading'}
+            </span>
+          </div>
+        </section>
+
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {notice ? (
+          <p className="form-notice" role="status">
+            {notice}
+          </p>
+        ) : null}
+
+        {status === 'error' ? (
+          <section className="card">
+            <h2>Data could not be loaded</h2>
+            <button type="button" className="button primary" onClick={() => void loadPortfolios()}>
+              Try again
+            </button>
+          </section>
+        ) : null}
+
+        <div className="grid">
+          <section className="card" aria-labelledby="portfolio-title">
+            <p className="eyebrow">Scope</p>
+            <h2 id="portfolio-title">Portfolios</h2>
+            <ul className="compact-list">
+              {portfolios.map((portfolio) => (
+                <li key={portfolio.id}>
+                  <button
+                    type="button"
+                    className={`list-link ${portfolio.id === selectedId ? 'active' : ''}`}
+                    onClick={() => setSelectedId(portfolio.id)}
+                  >
+                    <span>{portfolio.name}</span>
+                    <span className="muted tiny">
+                      {portfolio.baseCurrency}
+                      {portfolio.isArchived ? ' · archived' : ''}
+                    </span>
+                  </button>
+                </li>
+              ))}
+              {portfolios.length === 0 ? <li className="muted small">No portfolios yet.</li> : null}
+            </ul>
+
+            <form className="stack-form" onSubmit={(event) => void handleCreatePortfolio(event)}>
+              <label>
+                New portfolio
+                <input
+                  value={portfolioForm.name}
+                  onChange={(event) =>
+                    setPortfolioForm((current) => ({ ...current, name: event.target.value }))
+                  }
+                  placeholder="Core holdings"
+                  required
+                />
+              </label>
+              <label>
+                Base currency
+                <input
+                  value={portfolioForm.baseCurrency}
+                  maxLength={3}
+                  onChange={(event) =>
+                    setPortfolioForm((current) => ({
+                      ...current,
+                      baseCurrency: event.target.value.toUpperCase(),
+                    }))
+                  }
+                />
+              </label>
+              <button type="submit" className="button secondary" disabled={busy}>
+                Create portfolio
+              </button>
+            </form>
+
+            {selectedPortfolio ? (
+              <button
+                type="button"
+                className="link-button left-link"
+                onClick={() => void handleArchive()}
+                disabled={busy}
+              >
+                {selectedPortfolio.isArchived ? 'Restore portfolio' : 'Archive portfolio'}
+              </button>
+            ) : null}
+          </section>
+
+          <section className="card" aria-labelledby="accounts-title">
+            <p className="eyebrow">Custody</p>
+            <h2 id="accounts-title">Financial accounts</h2>
+            <p className="muted small">
+              Cash is derived per account and currency. Accounts can represent brokers, banks,
+              pension providers or cash wallets.
+            </p>
+            <ul className="compact-list">
+              {accounts.map((account) => (
+                <li key={account.id} className="static-row">
+                  <span>{account.name}</span>
+                  <span className="muted tiny">
+                    {account.accountType} · {account.currency}
+                    {account.institution ? ` · ${account.institution}` : ''}
+                  </span>
+                </li>
+              ))}
+              {accounts.length === 0 ? <li className="muted small">No accounts yet.</li> : null}
+            </ul>
+
+            <form className="stack-form" onSubmit={(event) => void handleCreateAccount(event)}>
+              <label>
+                Account name
+                <input
+                  value={accountForm.name}
+                  onChange={(event) =>
+                    setAccountForm((current) => ({ ...current, name: event.target.value }))
+                  }
+                  placeholder="DEGIRO"
+                  required
+                  disabled={!selectedId}
+                />
+              </label>
+              <div className="field-row">
+                <label>
+                  Type
+                  <select
+                    value={accountForm.accountType}
+                    onChange={(event) =>
+                      setAccountForm((current) => ({
+                        ...current,
+                        accountType: event.target.value as AccountType,
+                      }))
+                    }
+                  >
+                    {['broker', 'bank', 'cash', 'pension', 'other'].map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Currency
+                  <input
+                    value={accountForm.currency}
+                    maxLength={3}
+                    onChange={(event) =>
+                      setAccountForm((current) => ({
+                        ...current,
+                        currency: event.target.value.toUpperCase(),
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+              <label>
+                Institution (optional)
+                <input
+                  value={accountForm.institution}
+                  onChange={(event) =>
+                    setAccountForm((current) => ({ ...current, institution: event.target.value }))
+                  }
+                />
+              </label>
+              <button type="submit" className="button secondary" disabled={busy || !selectedId}>
+                Add account
+              </button>
+            </form>
+          </section>
+
+          <section className="card" aria-labelledby="assets-title">
+            <p className="eyebrow">Catalog</p>
+            <h2 id="assets-title">Assets</h2>
+            <p className="muted small">
+              ISIN is unique when supplied. The catalog is global and extensible to pensions,
+              deposits, physical gold and other wealth assets.
+            </p>
+            <ul className="compact-list scroll-list">
+              {assets.map((asset) => (
+                <li key={asset.id} className="static-row">
+                  <span>
+                    {asset.name}
+                    {asset.ticker ? <span className="muted tiny"> · {asset.ticker}</span> : null}
+                  </span>
+                  <span className="muted tiny">
+                    {asset.assetType} · {asset.quoteCurrency}
+                    {asset.isin ? ` · ${asset.isin}` : ''}
+                  </span>
+                </li>
+              ))}
+              {assets.length === 0 ? <li className="muted small">No assets yet.</li> : null}
+            </ul>
+
+            <form className="stack-form" onSubmit={(event) => void handleCreateAsset(event)}>
+              <label>
+                Asset name
+                <input
+                  value={assetForm.name}
+                  onChange={(event) =>
+                    setAssetForm((current) => ({ ...current, name: event.target.value }))
+                  }
+                  placeholder="iShares Core MSCI World"
+                  required
+                />
+              </label>
+              <div className="field-row">
+                <label>
+                  Type
+                  <select
+                    value={assetForm.assetType}
+                    onChange={(event) =>
+                      setAssetForm((current) => ({ ...current, assetType: event.target.value }))
+                    }
+                  >
+                    {ASSET_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Quote currency
+                  <input
+                    value={assetForm.quoteCurrency}
+                    maxLength={3}
+                    onChange={(event) =>
+                      setAssetForm((current) => ({
+                        ...current,
+                        quoteCurrency: event.target.value.toUpperCase(),
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+              <div className="field-row">
+                <label>
+                  Ticker
+                  <input
+                    value={assetForm.ticker}
+                    onChange={(event) =>
+                      setAssetForm((current) => ({ ...current, ticker: event.target.value }))
+                    }
+                  />
+                </label>
+                <label>
+                  ISIN
+                  <input
+                    value={assetForm.isin}
+                    onChange={(event) =>
+                      setAssetForm((current) => ({ ...current, isin: event.target.value }))
+                    }
+                  />
+                </label>
+              </div>
+              <div className="field-row">
+                <label>
+                  Market
+                  <input
+                    value={assetForm.market}
+                    onChange={(event) =>
+                      setAssetForm((current) => ({ ...current, market: event.target.value }))
+                    }
+                  />
+                </label>
+                <label>
+                  Country
+                  <input
+                    value={assetForm.country}
+                    maxLength={2}
+                    onChange={(event) =>
+                      setAssetForm((current) => ({
+                        ...current,
+                        country: event.target.value.toUpperCase(),
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={assetForm.isManualValuation}
+                  onChange={(event) =>
+                    setAssetForm((current) => ({
+                      ...current,
+                      isManualValuation: event.target.checked,
+                    }))
+                  }
+                />
+                Valued manually (no market price expected)
+              </label>
+              <button type="submit" className="button secondary" disabled={busy}>
+                Add asset
+              </button>
+            </form>
+          </section>
+
+          <section className="card" aria-labelledby="valuation-title">
+            <p className="eyebrow">Valuation</p>
+            <h2 id="valuation-title">Manual valuations</h2>
+            <p className="muted small">
+              A valuation is a user assertion, not an observed market price. Unrealized results stay
+              empty until one exists for the asset.
+            </p>
+            <ul className="compact-list scroll-list">
+              {valuations.slice(0, 8).map((valuation) => (
+                <li key={valuation.id} className="static-row">
+                  <span>
+                    {valuation.assetName ?? valuation.assetId} ·{' '}
+                    {displayMoney(valuation.unitPrice, valuation.currency)}
+                  </span>
+                  <span className="muted tiny">{formatDate(valuation.valuationDate)}</span>
+                </li>
+              ))}
+              {valuations.length === 0 ? (
+                <li className="muted small">No valuations recorded.</li>
+              ) : null}
+            </ul>
+
+            <form className="stack-form" onSubmit={(event) => void handleValuation(event)}>
+              <label>
+                Asset
+                <select
+                  value={valuationForm.assetId}
+                  onChange={(event) =>
+                    setValuationForm((current) => ({ ...current, assetId: event.target.value }))
+                  }
+                  required
+                  disabled={!selectedId}
+                >
+                  <option value="">Select an asset…</option>
+                  {assets.map((asset) => (
+                    <option key={asset.id} value={asset.id}>
+                      {asset.name} ({asset.quoteCurrency})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="field-row">
+                <label>
+                  Date
+                  <input
+                    type="date"
+                    value={valuationForm.valuationDate}
+                    onChange={(event) =>
+                      setValuationForm((current) => ({
+                        ...current,
+                        valuationDate: event.target.value,
+                      }))
+                    }
+                    required
+                  />
+                </label>
+                <label>
+                  Unit price
+                  <input
+                    inputMode="decimal"
+                    value={valuationForm.unitPrice}
+                    onChange={(event) =>
+                      setValuationForm((current) => ({
+                        ...current,
+                        unitPrice: event.target.value,
+                      }))
+                    }
+                    required
+                  />
+                </label>
+              </div>
+              <label>
+                FX rate to {baseCurrency} (only when the asset is not in {baseCurrency})
+                <input
+                  inputMode="decimal"
+                  value={valuationForm.fxRateToBase}
+                  onChange={(event) =>
+                    setValuationForm((current) => ({
+                      ...current,
+                      fxRateToBase: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <label>
+                Note
+                <input
+                  value={valuationForm.note}
+                  onChange={(event) =>
+                    setValuationForm((current) => ({ ...current, note: event.target.value }))
+                  }
+                />
+              </label>
+              <button
+                type="submit"
+                className="button secondary"
+                disabled={busy || !selectedId || !valuationForm.assetId}
+              >
+                Save valuation
+              </button>
+            </form>
+          </section>
+        </div>
+
+        <section className="card card-wide section-gap" aria-labelledby="transaction-title">
+          <div className="card-heading">
+            <div>
+              <p className="eyebrow">Append-only ledger</p>
+              <h2 id="transaction-title">Record a transaction</h2>
+            </div>
+            {archived ? <span className="status-pill">Portfolio archived</span> : null}
+          </div>
+          <p className="muted small">
+            Buys and sells use the asset quote currency. A non-base currency requires a manual FX
+            rate; the rate is preserved with the transaction. History is never edited in place.
+          </p>
+
+          <form
+            className="transaction-form"
+            onSubmit={(event) => void handleCreateTransaction(event)}
+          >
+            <label>
+              Type
+              <select
+                value={txForm.type}
+                onChange={(event) =>
+                  setTxForm((current) => ({
+                    ...current,
+                    type: event.target.value as LedgerTransactionType,
+                  }))
+                }
+              >
+                {CREATABLE_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Trade date
+              <input
+                type="date"
+                value={txForm.tradeDate}
+                onChange={(event) =>
+                  setTxForm((current) => ({ ...current, tradeDate: event.target.value }))
+                }
+                required
+              />
+            </label>
+            <label>
+              Account
+              <select
+                value={txForm.accountId || accounts[0]?.id || ''}
+                onChange={(event) =>
+                  setTxForm((current) => ({ ...current, accountId: event.target.value }))
+                }
+                required
+                disabled={accounts.length === 0}
+              >
+                {accounts.length === 0 ? <option value="">Add an account first</option> : null}
+                {accounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name} ({account.currency})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {needsAsset ? (
+              <label>
+                Asset
+                <select
+                  value={txForm.assetId}
+                  onChange={(event) => handleAssetSelection(event.target.value)}
+                  required
+                >
+                  <option value="">Select an asset…</option>
+                  {assets.map((asset) => (
+                    <option key={asset.id} value={asset.id}>
+                      {asset.name} ({asset.quoteCurrency})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+
+            {needsQuantity ? (
+              <>
+                <label>
+                  Quantity
+                  <input
+                    inputMode="decimal"
+                    value={txForm.quantity}
+                    onChange={(event) =>
+                      setTxForm((current) => ({ ...current, quantity: event.target.value }))
+                    }
+                    required
+                  />
+                </label>
+                <label>
+                  Unit price
+                  <input
+                    inputMode="decimal"
+                    value={txForm.unitPrice}
+                    onChange={(event) =>
+                      setTxForm((current) => ({ ...current, unitPrice: event.target.value }))
+                    }
+                    required
+                  />
+                </label>
+              </>
+            ) : null}
+
+            {needsGross ? (
+              <label>
+                {txForm.type === 'DIVIDEND'
+                  ? 'Gross dividend'
+                  : txForm.type === 'FX_CONVERSION'
+                    ? 'Source amount'
+                    : 'Gross amount'}
+                <input
+                  inputMode="decimal"
+                  value={txForm.grossAmount}
+                  onChange={(event) =>
+                    setTxForm((current) => ({ ...current, grossAmount: event.target.value }))
+                  }
+                  required
+                />
+              </label>
+            ) : null}
+
+            <label>
+              Currency
+              <input
+                value={txForm.currency}
+                maxLength={3}
+                onChange={(event) =>
+                  setTxForm((current) => ({
+                    ...current,
+                    currency: event.target.value.toUpperCase(),
+                  }))
+                }
+                required
+              />
+            </label>
+
+            <label>
+              FX rate to {baseCurrency}
+              <input
+                inputMode="decimal"
+                value={txForm.fxRateToBase}
+                onChange={(event) =>
+                  setTxForm((current) => ({ ...current, fxRateToBase: event.target.value }))
+                }
+                placeholder={txForm.currency === baseCurrency ? '1 (not required)' : 'Required'}
+              />
+            </label>
+
+            {txForm.type === 'DIVIDEND' ? (
+              <>
+                <label>
+                  Withholding tax
+                  <input
+                    inputMode="decimal"
+                    value={txForm.withholdingTax}
+                    onChange={(event) =>
+                      setTxForm((current) => ({
+                        ...current,
+                        withholdingTax: event.target.value,
+                      }))
+                    }
+                  />
+                </label>
+                <label>
+                  Other taxes
+                  <input
+                    inputMode="decimal"
+                    value={txForm.taxes}
+                    onChange={(event) =>
+                      setTxForm((current) => ({ ...current, taxes: event.target.value }))
+                    }
+                  />
+                </label>
+              </>
+            ) : null}
+
+            {txForm.type === 'BUY' || txForm.type === 'SELL' ? (
+              <>
+                <label>
+                  Commission
+                  <input
+                    inputMode="decimal"
+                    value={txForm.commission}
+                    onChange={(event) =>
+                      setTxForm((current) => ({ ...current, commission: event.target.value }))
+                    }
+                  />
+                </label>
+                <label>
+                  Taxes
+                  <input
+                    inputMode="decimal"
+                    value={txForm.taxes}
+                    onChange={(event) =>
+                      setTxForm((current) => ({ ...current, taxes: event.target.value }))
+                    }
+                  />
+                </label>
+              </>
+            ) : null}
+
+            {txForm.type === 'FX_CONVERSION' ? (
+              <>
+                <label>
+                  Target currency
+                  <input
+                    value={txForm.fxTargetCurrency}
+                    maxLength={3}
+                    onChange={(event) =>
+                      setTxForm((current) => ({
+                        ...current,
+                        fxTargetCurrency: event.target.value.toUpperCase(),
+                      }))
+                    }
+                    required
+                  />
+                </label>
+                <label>
+                  FX conversion rate
+                  <input
+                    inputMode="decimal"
+                    value={txForm.fxRate}
+                    onChange={(event) =>
+                      setTxForm((current) => ({ ...current, fxRate: event.target.value }))
+                    }
+                    required
+                  />
+                </label>
+              </>
+            ) : null}
+
+            <label className="span-2">
+              Note
+              <input
+                value={txForm.note}
+                onChange={(event) =>
+                  setTxForm((current) => ({ ...current, note: event.target.value }))
+                }
+                placeholder="Optional reference or explanation"
+              />
+            </label>
+
+            <button
+              type="submit"
+              className="button primary"
+              disabled={busy || !selectedId || archived || accounts.length === 0}
+            >
+              Append transaction
+            </button>
+          </form>
+        </section>
+
+        <section className="card card-wide section-gap" aria-labelledby="positions-title">
+          <div className="card-heading">
+            <div>
+              <p className="eyebrow">Derived from the ledger</p>
+              <h2 id="positions-title">Positions</h2>
+            </div>
+            <div className="segmented" role="group" aria-label="Position scope">
+              <button
+                type="button"
+                className={positionScope === 'portfolio' ? 'active' : ''}
+                onClick={() => setPositionScope('portfolio')}
+              >
+                Consolidated
+              </button>
+              <button
+                type="button"
+                className={positionScope === 'account' ? 'active' : ''}
+                onClick={() => setPositionScope('account')}
+              >
+                By account
+              </button>
+            </div>
+          </div>
+
+          {heldPositions.length === 0 ? (
+            <p className="muted small">
+              No open positions. Add an account, an asset and a buy transaction.
+            </p>
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Asset</th>
+                    {positionScope === 'account' ? <th>Account</th> : null}
+                    <th className="numeric">Quantity</th>
+                    <th className="numeric">Avg unit cost</th>
+                    <th className="numeric">Remaining FIFO cost</th>
+                    <th className="numeric">Realized</th>
+                    <th className="numeric">Unrealized</th>
+                    <th>Valuation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {heldPositions.map((position) => (
+                    <tr key={`${position.assetId}|${position.accountId ?? 'all'}`}>
+                      <td>
+                        <strong>{position.assetName ?? position.assetId}</strong>
+                        {position.assetTicker ? (
+                          <span className="muted tiny"> · {position.assetTicker}</span>
+                        ) : null}
+                      </td>
+                      {positionScope === 'account' ? (
+                        <td>{position.accountName ?? position.accountId ?? '—'}</td>
+                      ) : null}
+                      <td className="numeric">{displayQuantity(position.quantity)}</td>
+                      <td className="numeric" title={position.averageUnitCost}>
+                        {displayMoney(position.averageUnitCost, position.currency)}
+                      </td>
+                      <td className="numeric" title={position.remainingFifoCost}>
+                        {displayMoney(position.remainingFifoCost, position.currency)}
+                      </td>
+                      <td className="numeric" title={position.realizedResult}>
+                        {displayMoney(position.realizedResult, position.currency)}
+                      </td>
+                      <td className="numeric" title={position.unrealizedResult ?? undefined}>
+                        {position.unrealizedResult === null
+                          ? 'No valuation'
+                          : displayMoney(position.unrealizedResult, position.currency)}
+                      </td>
+                      <td>
+                        {position.valuation ? (
+                          <span className="tiny">
+                            {displayMoney(
+                              position.valuation.unitPrice,
+                              position.valuation.currency,
+                            )}
+                            <br />
+                            <span className="muted">
+                              manual · {formatDate(position.valuation.asOf)}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="muted tiny">None</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {ledger && ledger.warnings.length > 0 ? (
+            <ul className="warning-list">
+              {ledger.warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+
+        <div className="grid section-gap">
+          <section className="card" aria-labelledby="cash-title">
+            <p className="eyebrow">Derived balances</p>
+            <h2 id="cash-title">Cash by account and currency</h2>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Account</th>
+                    <th>Currency</th>
+                    <th className="numeric">Balance</th>
+                    <th className="numeric">Base cost basis</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(ledger?.cash ?? []).map((bucket) => (
+                    <tr key={`${bucket.accountId}|${bucket.currency}`}>
+                      <td>{bucket.accountName ?? bucket.accountId}</td>
+                      <td>{bucket.currency}</td>
+                      <td
+                        className={`numeric ${bucket.negative ? 'negative' : ''}`}
+                        title={bucket.balance}
+                      >
+                        {displayMoney(bucket.balance, bucket.currency)}
+                      </td>
+                      <td className="numeric" title={bucket.baseCostBasis}>
+                        {displayMoney(bucket.baseCostBasis, baseCurrency)}
+                      </td>
+                    </tr>
+                  ))}
+                  {(ledger?.cash ?? []).length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="muted">
+                        No cash movements yet.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="card" aria-labelledby="lots-title">
+            <p className="eyebrow">FIFO detail</p>
+            <h2 id="lots-title">Open lots</h2>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Acquired</th>
+                    <th className="numeric">Remaining</th>
+                    <th className="numeric">Unit cost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(ledger?.lots ?? [])
+                    .filter((lot) => lot.quantityRemaining !== '0')
+                    .map((lot) => (
+                      <tr key={lot.id}>
+                        <td>{formatDate(lot.acquiredDate)}</td>
+                        <td className="numeric">{lot.quantityRemaining}</td>
+                        <td className="numeric" title={lot.unitCost}>
+                          {displayMoney(lot.unitCost, lot.currency)}
+                        </td>
+                      </tr>
+                    ))}
+                  {(ledger?.lots ?? []).filter((lot) => lot.quantityRemaining !== '0').length ===
+                  0 ? (
+                    <tr>
+                      <td colSpan={3} className="muted">
+                        No open lots.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <section className="card card-wide section-gap" aria-labelledby="history-title">
+          <div className="card-heading">
+            <div>
+              <p className="eyebrow">Immutable history</p>
+              <h2 id="history-title">Transactions</h2>
+            </div>
+            <span className="status-pill">{transactions.length} rows</span>
+          </div>
+
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Type</th>
+                  <th>Asset</th>
+                  <th className="numeric">Quantity</th>
+                  <th className="numeric">Unit price</th>
+                  <th className="numeric">Gross</th>
+                  <th className="numeric">Fees / tax</th>
+                  <th className="numeric">Cash effect</th>
+                  <th>Note</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {transactions.map((transaction) => {
+                  const asset = assets.find((entry) => entry.id === transaction.assetId);
+                  return (
+                    <HistoryRow
+                      key={transaction.id}
+                      transaction={transaction}
+                      assetName={asset?.name ?? null}
+                      busy={busy}
+                      correctionOpen={correctionId === transaction.id}
+                      onToggleCorrection={() =>
+                        setCorrectionId((current) =>
+                          current === transaction.id ? null : transaction.id,
+                        )
+                      }
+                      onCorrect={(payload) => void handleCorrection(transaction.id, payload)}
+                      onCancel={() => setCorrectionId(null)}
+                    />
+                  );
+                })}
+                {transactions.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="muted">
+                      No transactions recorded yet.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <footer className="footer">
+        <span>
+          Phase 1 · Append-only ledger · no market-data provider · manual FX and valuations only
+        </span>
+      </footer>
+    </div>
+  );
+}
+
+interface HistoryRowProps {
+  transaction: LedgerTransaction;
+  assetName: string | null;
+  busy: boolean;
+  correctionOpen: boolean;
+  onToggleCorrection: () => void;
+  onCorrect: (payload: Record<string, unknown>) => void;
+  onCancel: () => void;
+}
+
+function HistoryRow({
+  transaction,
+  assetName,
+  busy,
+  correctionOpen,
+  onToggleCorrection,
+  onCorrect,
+  onCancel,
+}: HistoryRowProps) {
+  const [quantity, setQuantity] = useState('');
+  const [unitPrice, setUnitPrice] = useState('');
+  const [grossAmount, setGrossAmount] = useState('');
+  const [cashEffect, setCashEffect] = useState('');
+  const [note, setNote] = useState('');
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const payload: Record<string, unknown> = {};
+    if (quantity.trim() !== '') payload.quantity = quantity.trim();
+    if (unitPrice.trim() !== '') payload.unitPrice = unitPrice.trim();
+    if (grossAmount.trim() !== '') payload.grossAmount = grossAmount.trim();
+    if (cashEffect.trim() !== '') payload.cashEffect = cashEffect.trim();
+    if (note.trim() !== '') payload.note = note.trim();
+    onCorrect(payload);
+  };
+
+  return (
+    <>
+      <tr className={transaction.type === 'ADJUSTMENT' ? 'adjustment-row' : ''}>
+        <td>{formatDate(transaction.tradeDate)}</td>
+        <td>
+          <span className="type-badge">{transaction.type}</span>
+          {transaction.correctionOf ? (
+            <span className="muted tiny"> corrects {transaction.correctionOf.slice(-6)}</span>
+          ) : null}
+        </td>
+        <td>{assetName ?? '—'}</td>
+        <td className="numeric">{displayQuantity(transaction.quantity)}</td>
+        <td className="numeric">
+          {transaction.unitPrice === null
+            ? '—'
+            : displayMoney(transaction.unitPrice, transaction.currency)}
+        </td>
+        <td className="numeric" title={transaction.grossAmount}>
+          {displayMoney(transaction.grossAmount, transaction.currency)}
+        </td>
+        <td className="numeric tiny">
+          {transaction.commission !== '0' ? (
+            <span title={transaction.commission}>
+              fee {displayMoney(transaction.commission, transaction.currency)}
+            </span>
+          ) : null}
+          {transaction.taxes !== '0' ? (
+            <>
+              <br />
+              <span title={transaction.taxes}>
+                tax {displayMoney(transaction.taxes, transaction.currency)}
+              </span>
+            </>
+          ) : null}
+          {transaction.withholdingTax !== '0' ? (
+            <>
+              <br />
+              <span title={transaction.withholdingTax}>
+                wh {displayMoney(transaction.withholdingTax, transaction.currency)}
+              </span>
+            </>
+          ) : null}
+          {transaction.commission === '0' &&
+          transaction.taxes === '0' &&
+          transaction.withholdingTax === '0'
+            ? '—'
+            : null}
+        </td>
+        <td className="numeric" title={transaction.cashEffect}>
+          {displayMoney(transaction.cashEffect, transaction.currency)}
+        </td>
+        <td className="small">{transaction.note ?? '—'}</td>
+        <td>
+          {transaction.type !== 'ADJUSTMENT' ? (
+            <button type="button" className="button ghost tiny-button" onClick={onToggleCorrection}>
+              {correctionOpen ? 'Close' : 'Correct'}
+            </button>
+          ) : null}
+        </td>
+      </tr>
+      {correctionOpen ? (
+        <tr className="correction-row">
+          <td colSpan={10}>
+            <form className="correction-form" onSubmit={submit}>
+              <p className="tiny muted">
+                Corrections are append-only ADJUSTMENT deltas referencing {transaction.id}. Enter a
+                negative quantity to remove units, and a positive cash effect for a refund.
+              </p>
+              <label>
+                Quantity delta
+                <input
+                  inputMode="decimal"
+                  value={quantity}
+                  onChange={(event) => setQuantity(event.target.value)}
+                />
+              </label>
+              <label>
+                Unit price
+                <input
+                  inputMode="decimal"
+                  value={unitPrice}
+                  onChange={(event) => setUnitPrice(event.target.value)}
+                />
+              </label>
+              <label>
+                Gross amount
+                <input
+                  inputMode="decimal"
+                  value={grossAmount}
+                  onChange={(event) => setGrossAmount(event.target.value)}
+                />
+              </label>
+              <label>
+                Cash effect delta
+                <input
+                  inputMode="decimal"
+                  value={cashEffect}
+                  onChange={(event) => setCashEffect(event.target.value)}
+                />
+              </label>
+              <label className="span-2">
+                Note
+                <input value={note} onChange={(event) => setNote(event.target.value)} />
+              </label>
+              <div className="correction-actions">
+                <button type="submit" className="button primary" disabled={busy}>
+                  Record correction
+                </button>
+                <button type="button" className="button ghost" onClick={onCancel}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}

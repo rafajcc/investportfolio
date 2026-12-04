@@ -1,0 +1,359 @@
+import { DomainError } from '../domain/errors';
+import { assertIsoDate } from '../domain/dates';
+import { newId } from '../domain/ids';
+import type { LedgerTransaction, TransactionType } from '../domain/ledger/types';
+import { replayLedger } from '../domain/ledger/replay';
+import { prepareTransaction, type TransactionInput } from '../domain/ledger/transaction';
+import type { Database } from '../infrastructure/db/client';
+import {
+  getAsset,
+  getTransaction,
+  insertAudit,
+  insertTransaction,
+  listAccounts,
+  listAssets,
+  listTransactions,
+  listTransactionsForReplay,
+  listValuations,
+  type TransactionFilters,
+} from '../infrastructure/db/repositories/finance-repository';
+import type { AssetRow, TransactionRow } from '../infrastructure/db/schema';
+import type { LedgerSnapshot } from '../shared/finance-contracts';
+import { requireOwnedPortfolio, requirePortfolioAccount } from './access';
+import { latestValuationsByAsset, mapLedgerSnapshot, toTransaction } from './mappers';
+
+export interface CreateTransactionInput extends Omit<TransactionInput, 'type'> {
+  type: TransactionType;
+  accountId: string;
+  assetId?: string | null;
+  tradeDate: string;
+}
+
+export interface CorrectionInput {
+  tradeDate?: string;
+  quantity?: string | null;
+  unitPrice?: string | null;
+  grossAmount?: string | null;
+  commission?: string | null;
+  taxes?: string | null;
+  withholdingTax?: string | null;
+  cashEffect?: string | null;
+  note?: string | null;
+}
+
+function rowToDomain(row: TransactionRow): LedgerTransaction {
+  return {
+    id: row.id,
+    portfolioId: row.portfolioId,
+    accountId: row.accountId,
+    assetId: row.assetId,
+    type: row.type as TransactionType,
+    tradeDate: row.tradeDate,
+    settlementDate: row.settlementDate,
+    quantity: row.quantity,
+    unitPrice: row.unitPrice,
+    grossAmount: row.grossAmount,
+    commission: row.commission,
+    taxes: row.taxes,
+    withholdingTax: row.withholdingTax,
+    cashEffect: row.cashEffect,
+    currency: row.currency,
+    fxRateToBase: row.fxRateToBase,
+    fxRateDate: row.fxRateDate,
+    fxTargetCurrency: row.fxTargetCurrency,
+    fxTargetAmount: row.fxTargetAmount,
+    fxRate: row.fxRate,
+    baseCurrency: row.baseCurrency,
+    note: row.note,
+    externalRef: row.externalRef,
+    correctionOf: row.correctionOf,
+    createdAt: row.createdAt,
+  };
+}
+
+async function loadAssetIfPresent(
+  db: Database,
+  assetId: string | null | undefined,
+): Promise<AssetRow | undefined> {
+  if (!assetId) {
+    return undefined;
+  }
+  const asset = await getAsset(db, assetId);
+  if (!asset) {
+    throw new DomainError('NOT_FOUND', 'Asset not found.');
+  }
+  return asset;
+}
+
+function assertAssetCurrency(
+  type: TransactionType,
+  asset: AssetRow | undefined,
+  currency: string,
+  hasQuantity: boolean,
+): void {
+  if (!asset) {
+    return;
+  }
+  if (
+    (type === 'BUY' || type === 'SELL' || (type === 'ADJUSTMENT' && hasQuantity)) &&
+    asset.quoteCurrency !== currency
+  ) {
+    throw new DomainError(
+      'CURRENCY_MISMATCH',
+      'Asset transactions must use the asset quote currency.',
+    );
+  }
+}
+
+async function validateAgainstLedger(
+  db: Database,
+  portfolioId: string,
+  transaction: LedgerTransaction,
+): Promise<void> {
+  const existing = await listTransactionsForReplay(db, portfolioId);
+  replayLedger([...existing.map(rowToDomain), transaction]);
+}
+
+export async function createTransaction(
+  db: Database,
+  userId: string,
+  portfolioId: string,
+  input: CreateTransactionInput,
+  nowIso: string,
+) {
+  const portfolio = await requireOwnedPortfolio(db, portfolioId, userId);
+  if (portfolio.isArchived) {
+    throw new DomainError('CONFLICT', 'Cannot add transactions to an archived portfolio.');
+  }
+
+  await requirePortfolioAccount(db, portfolioId, input.accountId);
+  const asset = await loadAssetIfPresent(db, input.assetId);
+
+  if ((input.type === 'BUY' || input.type === 'SELL') && !asset) {
+    throw new DomainError('VALIDATION_ERROR', 'Buy and sell transactions require an asset.');
+  }
+  if (input.type !== 'ADJUSTMENT' && input.correctionOf) {
+    throw new DomainError(
+      'INVALID_CORRECTION',
+      'Only an ADJUSTMENT transaction can reference a corrected transaction.',
+    );
+  }
+
+  const tradeDate = assertIsoDate(input.tradeDate, 'trade date');
+  const prepared = prepareTransaction(
+    {
+      type: input.type,
+      quantity: input.quantity,
+      unitPrice: input.unitPrice,
+      grossAmount: input.grossAmount,
+      commission: input.commission,
+      taxes: input.taxes,
+      withholdingTax: input.withholdingTax,
+      cashEffect: input.cashEffect,
+      currency: input.currency,
+      fxRateToBase: input.fxRateToBase,
+      fxRateDate: input.fxRateDate,
+      fxTargetCurrency: input.fxTargetCurrency,
+      fxTargetAmount: input.fxTargetAmount,
+      fxRate: input.fxRate,
+      settlementDate: input.settlementDate,
+      note: input.note,
+      externalRef: input.externalRef,
+      correctionOf: input.correctionOf,
+    },
+    { tradeDate, baseCurrency: portfolio.baseCurrency },
+  );
+
+  assertAssetCurrency(
+    prepared.type,
+    asset,
+    prepared.currency,
+    prepared.quantity !== null && prepared.quantity !== '0',
+  );
+
+  if (prepared.type === 'ADJUSTMENT') {
+    if (!prepared.correctionOf) {
+      throw new DomainError('INVALID_CORRECTION', 'Correction reference is required.');
+    }
+    const original = await getTransaction(db, portfolioId, prepared.correctionOf);
+    if (!original) {
+      throw new DomainError('NOT_FOUND', 'Transaction to correct was not found.');
+    }
+    if (original.type === 'ADJUSTMENT') {
+      throw new DomainError('INVALID_CORRECTION', 'An adjustment cannot itself be corrected.');
+    }
+  }
+
+  const transaction: LedgerTransaction = {
+    id: newId(),
+    portfolioId,
+    accountId: input.accountId,
+    assetId: input.assetId ?? null,
+    type: prepared.type,
+    tradeDate,
+    settlementDate: prepared.settlementDate,
+    quantity: prepared.quantity,
+    unitPrice: prepared.unitPrice,
+    grossAmount: prepared.grossAmount,
+    commission: prepared.commission,
+    taxes: prepared.taxes,
+    withholdingTax: prepared.withholdingTax,
+    cashEffect: prepared.cashEffect,
+    currency: prepared.currency,
+    fxRateToBase: prepared.fxRateToBase,
+    fxRateDate: prepared.fxRateDate,
+    fxTargetCurrency: prepared.fxTargetCurrency,
+    fxTargetAmount: prepared.fxTargetAmount,
+    fxRate: prepared.fxRate,
+    baseCurrency: portfolio.baseCurrency,
+    note: prepared.note,
+    externalRef: prepared.externalRef,
+    correctionOf: prepared.correctionOf,
+    createdAt: nowIso,
+  };
+
+  await validateAgainstLedger(db, portfolioId, transaction);
+
+  const row = await insertTransaction(db, transaction);
+  await insertAudit(db, {
+    id: newId(),
+    userId,
+    action: prepared.type === 'ADJUSTMENT' ? 'transaction.correct' : 'transaction.create',
+    entityType: 'transaction',
+    entityId: row.id,
+    metadata: JSON.stringify({
+      type: prepared.type,
+      correctionOf: prepared.correctionOf,
+    }),
+    createdAt: nowIso,
+  });
+
+  return toTransaction(row);
+}
+
+/**
+ * Records a correction as an append-only ADJUSTMENT delta. The original row is
+ * never updated. Quantities are deltas: a negative quantity removes units from
+ * the original acquisition, and cashEffect is the signed cash delta.
+ */
+export async function correctTransaction(
+  db: Database,
+  userId: string,
+  portfolioId: string,
+  transactionId: string,
+  input: CorrectionInput,
+  nowIso: string,
+) {
+  const portfolio = await requireOwnedPortfolio(db, portfolioId, userId);
+  if (portfolio.isArchived) {
+    throw new DomainError('CONFLICT', 'Cannot correct transactions in an archived portfolio.');
+  }
+
+  const original = await getTransaction(db, portfolioId, transactionId);
+  if (!original) {
+    throw new DomainError('NOT_FOUND', 'Transaction to correct was not found.');
+  }
+  if (original.type === 'ADJUSTMENT') {
+    throw new DomainError('INVALID_CORRECTION', 'An adjustment cannot itself be corrected.');
+  }
+
+  const tradeDate = assertIsoDate(input.tradeDate ?? original.tradeDate, 'trade date');
+  if (tradeDate < original.tradeDate) {
+    throw new DomainError(
+      'INVALID_CORRECTION',
+      'A correction cannot predate the original transaction.',
+    );
+  }
+
+  const prepared = prepareTransaction(
+    {
+      type: 'ADJUSTMENT',
+      quantity: input.quantity,
+      unitPrice: input.unitPrice,
+      grossAmount: input.grossAmount,
+      commission: input.commission,
+      taxes: input.taxes,
+      withholdingTax: input.withholdingTax,
+      cashEffect: input.cashEffect,
+      currency: original.currency,
+      fxRateToBase: original.fxRateToBase,
+      fxRateDate: original.fxRateDate,
+      correctionOf: original.id,
+      note: input.note ?? `Correction of ${original.id}`,
+    },
+    { tradeDate, baseCurrency: portfolio.baseCurrency },
+  );
+
+  const transaction: LedgerTransaction = {
+    id: newId(),
+    portfolioId,
+    accountId: original.accountId,
+    assetId: original.assetId,
+    type: prepared.type,
+    tradeDate,
+    settlementDate: null,
+    quantity: prepared.quantity,
+    unitPrice: prepared.unitPrice,
+    grossAmount: prepared.grossAmount,
+    commission: prepared.commission,
+    taxes: prepared.taxes,
+    withholdingTax: prepared.withholdingTax,
+    cashEffect: prepared.cashEffect,
+    currency: prepared.currency,
+    fxRateToBase: prepared.fxRateToBase,
+    fxRateDate: prepared.fxRateDate,
+    fxTargetCurrency: null,
+    fxTargetAmount: null,
+    fxRate: null,
+    baseCurrency: portfolio.baseCurrency,
+    note: prepared.note,
+    externalRef: null,
+    correctionOf: original.id,
+    createdAt: nowIso,
+  };
+
+  await validateAgainstLedger(db, portfolioId, transaction);
+
+  const row = await insertTransaction(db, transaction);
+  await insertAudit(db, {
+    id: newId(),
+    userId,
+    action: 'transaction.correct',
+    entityType: 'transaction',
+    entityId: row.id,
+    metadata: JSON.stringify({ correctionOf: original.id }),
+    createdAt: nowIso,
+  });
+
+  return toTransaction(row);
+}
+
+export async function getTransactions(
+  db: Database,
+  userId: string,
+  portfolioId: string,
+  filters: TransactionFilters,
+) {
+  await requireOwnedPortfolio(db, portfolioId, userId);
+  return (await listTransactions(db, portfolioId, filters)).map(toTransaction);
+}
+
+export async function getLedgerSnapshot(
+  db: Database,
+  userId: string,
+  portfolioId: string,
+  asOf?: string,
+): Promise<LedgerSnapshot> {
+  await requireOwnedPortfolio(db, portfolioId, userId);
+  if (asOf) {
+    assertIsoDate(asOf, 'as-of date');
+  }
+
+  const rows = await listTransactionsForReplay(db, portfolioId, asOf);
+  const assets = await listAssets(db);
+  const accounts = await listAccounts(db, portfolioId);
+  const valuations = latestValuationsByAsset(await listValuations(db, portfolioId, asOf));
+
+  const result = replayLedger(rows.map(rowToDomain), { valuations });
+  return mapLedgerSnapshot(result, assets, accounts);
+}

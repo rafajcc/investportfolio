@@ -27,6 +27,7 @@
     "check": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
+    "decimal.js": "10.6.0",
     "drizzle-orm": "0.45.4",
     "hono": "4.13.23",
     "otpauth": "9.6.0",

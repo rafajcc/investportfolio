@@ -40,6 +40,9 @@ Cloudflare account owner to create D1, set secrets and authorize the deploy. The
 
 ## Phase 1 — Ledger core and multi-currency cash (≈ 1–2 weeks)
 
+**Status: implemented and locally verified on 2026-12-04. Not deployed.**
+As-built record: [15-phase-1.md](./15-phase-1.md).
+
 **Goal:** transactions can be recorded and FIFO lots derived correctly, proven by tests.
 
 Deliverables:
@@ -59,6 +62,14 @@ Exit criteria:
 - Selling more than held is rejected with a clear error.
 - Corrections never mutate the original row.
 - A buy in USD and a deposit in EUR produce correct cash buckets and base-currency values.
+
+Delivered in Phase 1: portfolios, financial accounts, extensible asset catalog, append-only
+transactions for all required types, account-scoped FIFO with oversell rejection, derived cash per
+account/currency, manual unit-price valuations, account and consolidated positions, session-protected
+API, functional UI and 33 new tests (51 total). Naming uses `financial_accounts` and `assets`;
+corrections use a `correction_of` reference instead of a separate `transaction_links` table. Corporate
+actions, imports, market data, TWR/XIRR and charts remain intentionally absent. Manual total-value
+valuations were not implemented in Phase 1; only unit-price valuations are supported.
 
 ## Phase 2 — Valuation, manual data and dashboard (≈ 1 week)
 

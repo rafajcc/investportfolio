@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { SessionResponse } from '../shared/contracts';
 import { api } from './api/client';
 import { LoginPage } from './pages/LoginPage';
-import { HomePage } from './pages/HomePage';
+import { DashboardPage } from './pages/DashboardPage';
 
 type AuthState =
   | { status: 'loading' }
@@ -93,7 +93,7 @@ export function App() {
   }
 
   return (
-    <HomePage
+    <DashboardPage
       session={state.session}
       onLogout={handleLogout}
       onLogoutAll={handleLogoutAll}
