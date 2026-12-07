@@ -1,7 +1,13 @@
 import { assertIsoDate } from '../dates';
 import { DomainError } from '../errors';
 import { assertCurrency } from '../money';
-import { Decimal, normaliseDecimal, parseDecimal, SCALES } from '../money/decimal';
+import {
+  Decimal,
+  normaliseDecimal,
+  parseDecimal,
+  parseScaledDecimal,
+  SCALES,
+} from '../money/decimal';
 import type { CashMovement, TransactionType } from './types';
 import { TRANSACTION_TYPES } from './types';
 
@@ -52,8 +58,9 @@ export interface PrepareTransactionOptions {
   readonly baseCurrency: string;
 }
 
-const INPUT_DECIMAL_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/u;
 const ASSET_TYPES = new Set<TransactionType>(['BUY', 'SELL']);
+
+type DecimalParser = (value: string, field: string) => Decimal;
 
 function optionalText(value: string | null | undefined): string | null {
   if (value === undefined || value === null) {
@@ -63,25 +70,41 @@ function optionalText(value: string | null | undefined): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
-function parseInputDecimal(value: string, field: string): Decimal {
-  const trimmed = value.trim();
-  if (!INPUT_DECIMAL_PATTERN.test(trimmed)) {
-    throw new DomainError('INVALID_DECIMAL', `${field} is not a valid decimal.`);
-  }
-  return new Decimal(trimmed);
+function parseMoneyInput(value: string, field: string): Decimal {
+  return parseScaledDecimal(value, SCALES.money, field);
 }
 
-function decimalOrZero(value: string | null | undefined, field: string): Decimal {
+function parseQuantityInput(value: string, field: string): Decimal {
+  return parseScaledDecimal(value, SCALES.quantity, field);
+}
+
+function parsePriceInput(value: string, field: string): Decimal {
+  return parseScaledDecimal(value, SCALES.unitPrice, field);
+}
+
+function parseFxInput(value: string, field: string): Decimal {
+  return parseScaledDecimal(value, SCALES.fx, field);
+}
+
+function decimalOrZero(
+  value: string | null | undefined,
+  field: string,
+  parser: DecimalParser = parseMoneyInput,
+): Decimal {
   const text = optionalText(value);
-  return text ? parseInputDecimal(text, field) : new Decimal(0);
+  return text ? parser(text, field) : new Decimal(0);
 }
 
-function requiredDecimal(value: string | null | undefined, field: string): Decimal {
+function requiredDecimal(
+  value: string | null | undefined,
+  field: string,
+  parser: DecimalParser = parseMoneyInput,
+): Decimal {
   const text = optionalText(value);
   if (!text) {
     throw new DomainError('VALIDATION_ERROR', `${field} is required.`);
   }
-  return parseInputDecimal(text, field);
+  return parser(text, field);
 }
 
 function assertNonNegative(value: Decimal, field: string): void {
@@ -140,7 +163,7 @@ export function prepareTransaction(
 
   const fxRateToBaseText = optionalText(input.fxRateToBase);
   const fxRateToBase = fxRateToBaseText
-    ? parseInputDecimal(fxRateToBaseText, 'FX rate to base')
+    ? parseFxInput(fxRateToBaseText, 'FX rate to base')
     : new Decimal(1);
   assertPositive(fxRateToBase, 'FX rate to base');
   if (currency !== baseCurrency && !fxRateToBaseText) {
@@ -166,6 +189,7 @@ export function prepareTransaction(
   let taxes = decimalOrZero(input.taxes, 'taxes');
   let withholding = decimalOrZero(input.withholdingTax, 'withholding tax');
   let cashEffect: Decimal;
+  let cashEffectProvided = false;
   let fxTargetCurrency: string | null = null;
   let fxTargetAmount: Decimal | null = null;
   let fxRate: Decimal | null = null;
@@ -176,15 +200,15 @@ export function prepareTransaction(
   assertNonNegative(withholding, 'withholding tax');
 
   if (input.type === 'BUY' || input.type === 'SELL') {
-    quantity = requiredDecimal(input.quantity, 'quantity');
-    unitPrice = requiredDecimal(input.unitPrice, 'unit price');
+    quantity = requiredDecimal(input.quantity, 'quantity', parseQuantityInput);
+    unitPrice = requiredDecimal(input.unitPrice, 'unit price', parsePriceInput);
     assertPositive(quantity, 'quantity');
     assertNonNegative(unitPrice, 'unit price');
 
     const computedGross = quantity.times(unitPrice);
     const providedGross = optionalText(input.grossAmount);
     if (providedGross) {
-      const parsed = parseInputDecimal(providedGross, 'gross amount');
+      const parsed = parseMoneyInput(providedGross, 'gross amount');
       assertNonNegative(parsed, 'gross amount');
       if (
         !parsed.toDecimalPlaces(SCALES.money).equals(computedGross.toDecimalPlaces(SCALES.money))
@@ -247,12 +271,12 @@ export function prepareTransaction(
       throw new DomainError('VALIDATION_ERROR', 'FX target currency must differ from the source.');
     }
 
-    fxRate = requiredDecimal(input.fxRate, 'FX conversion rate');
+    fxRate = requiredDecimal(input.fxRate, 'FX conversion rate', parseFxInput);
     assertPositive(fxRate, 'FX conversion rate');
     const computedTarget = gross.times(fxRate);
     const providedTarget = optionalText(input.fxTargetAmount);
     if (providedTarget) {
-      const parsed = parseInputDecimal(providedTarget, 'FX target amount');
+      const parsed = parseMoneyInput(providedTarget, 'FX target amount');
       assertPositive(parsed, 'FX target amount');
       if (
         !parsed.toDecimalPlaces(SCALES.money).equals(computedTarget.toDecimalPlaces(SCALES.money))
@@ -284,13 +308,13 @@ export function prepareTransaction(
     const grossText = optionalText(input.grossAmount);
 
     if (quantityText) {
-      quantity = parseInputDecimal(quantityText, 'quantity');
+      quantity = parseQuantityInput(quantityText, 'quantity');
       if (quantity.isZero()) {
         quantity = null;
       }
     }
     if (unitPriceText) {
-      unitPrice = parseInputDecimal(unitPriceText, 'unit price');
+      unitPrice = parsePriceInput(unitPriceText, 'unit price');
       assertNonNegative(unitPrice, 'unit price');
     }
 
@@ -298,7 +322,7 @@ export function prepareTransaction(
       if (unitPrice) {
         const computedGross = quantity.abs().times(unitPrice);
         if (grossText) {
-          const parsed = parseInputDecimal(grossText, 'gross amount');
+          const parsed = parseMoneyInput(grossText, 'gross amount');
           assertNonNegative(parsed, 'gross amount');
           if (
             !parsed
@@ -313,7 +337,7 @@ export function prepareTransaction(
         }
         gross = computedGross;
       } else if (grossText) {
-        gross = parseInputDecimal(grossText, 'gross amount');
+        gross = parseMoneyInput(grossText, 'gross amount');
         assertNonNegative(gross, 'gross amount');
       } else {
         throw new DomainError(
@@ -325,7 +349,7 @@ export function prepareTransaction(
       if (input.currency === undefined) {
         throw new DomainError('VALIDATION_ERROR', 'Currency is required.');
       }
-      gross = grossText ? parseInputDecimal(grossText, 'gross amount') : new Decimal(0);
+      gross = grossText ? parseMoneyInput(grossText, 'gross amount') : new Decimal(0);
       assertNonNegative(gross, 'gross amount');
     }
 
@@ -334,10 +358,68 @@ export function prepareTransaction(
     }
 
     if (input.cashEffect !== undefined && input.cashEffect !== null && input.cashEffect !== '') {
-      cashEffect = parseInputDecimal(input.cashEffect, 'cash effect');
+      cashEffect = parseMoneyInput(input.cashEffect, 'cash effect');
+      cashEffectProvided = true;
     } else {
       cashEffect = new Decimal(0);
     }
+  }
+
+  const persistedGross = parseDecimal(normaliseMoney(gross));
+  const persistedCommission = parseDecimal(normaliseMoney(commission));
+  const persistedTaxes = parseDecimal(normaliseMoney(taxes));
+  const persistedWithholding = parseDecimal(normaliseMoney(withholding));
+
+  // Cash effects are derived from the exact components that are persisted, not
+  // from an unrounded product. This keeps the documented cash identity
+  // (gross ± fees/taxes = cash effect) true at the storage scale.
+  let persistedCashEffect: Decimal;
+  if (input.type === 'ADJUSTMENT') {
+    if (quantity !== null) {
+      // A quantity correction is a mechanical reversal of the corrected trade.
+      // The cash delta must offset the corrected gross plus its fees/taxes, so
+      // the position and cash cannot move in contradictory directions. A
+      // caller-supplied value is accepted only when it matches the derivation.
+      const feeTotal = persistedCommission.plus(persistedTaxes).plus(persistedWithholding);
+      const derivedCashEffect = quantity.isNegative()
+        ? persistedGross.plus(feeTotal)
+        : persistedGross.negated().plus(feeTotal);
+      if (
+        cashEffectProvided &&
+        !cashEffect.toDecimalPlaces(SCALES.money).equals(derivedCashEffect)
+      ) {
+        throw new DomainError(
+          'INVALID_CORRECTION',
+          'A quantity correction must have a cash effect equal to the reversal of the corrected gross and fees.',
+        );
+      }
+      persistedCashEffect = derivedCashEffect;
+    } else {
+      // Cash-only corrections are deliberate manual adjustments; there is no
+      // quantity to derive the movement from.
+      persistedCashEffect = cashEffect;
+    }
+  } else if (input.type === 'BUY') {
+    persistedCashEffect = persistedGross
+      .plus(persistedCommission)
+      .plus(persistedTaxes)
+      .plus(persistedWithholding)
+      .negated();
+  } else if (input.type === 'SELL') {
+    persistedCashEffect = persistedGross
+      .minus(persistedCommission)
+      .minus(persistedTaxes)
+      .minus(persistedWithholding);
+  } else if (input.type === 'DIVIDEND') {
+    persistedCashEffect = persistedGross
+      .minus(persistedWithholding)
+      .minus(persistedTaxes)
+      .minus(persistedCommission);
+  } else if (input.type === 'DEPOSIT') {
+    persistedCashEffect = persistedGross;
+  } else {
+    // WITHDRAWAL, FEE, TAX and the FX source leg all leave as a cash outflow.
+    persistedCashEffect = persistedGross.negated();
   }
 
   return {
@@ -348,7 +430,7 @@ export function prepareTransaction(
     commission: normaliseMoney(commission),
     taxes: normaliseMoney(taxes),
     withholdingTax: normaliseMoney(withholding),
-    cashEffect: normaliseMoney(cashEffect),
+    cashEffect: normaliseMoney(persistedCashEffect),
     currency,
     fxRateToBase: normaliseFx(fxRateToBase),
     fxRateDate,

@@ -3,12 +3,14 @@ import { newId } from '../domain/ids';
 import { assertCurrency } from '../domain/money';
 import type { Database } from '../infrastructure/db/client';
 import {
+  countPortfolioLedgerRows,
   insertAccount,
   insertAudit,
   insertPortfolio,
   listAccounts,
   listPortfolios,
   updatePortfolio,
+  updatePortfolioBaseCurrencyIfEmpty,
 } from '../infrastructure/db/repositories/finance-repository';
 import type { AccountType } from '../shared/finance-contracts';
 import { ACCOUNT_TYPES } from '../shared/finance-contracts';
@@ -100,7 +102,7 @@ export async function editPortfolio(
   input: UpdatePortfolioInput,
   nowIso: string,
 ) {
-  await requireOwnedPortfolio(db, portfolioId, userId);
+  const portfolio = await requireOwnedPortfolio(db, portfolioId, userId);
   const values: {
     name?: string;
     baseCurrency?: string;
@@ -113,7 +115,30 @@ export async function editPortfolio(
     values.name = requireName(input.name, 'Portfolio name');
   }
   if (input.baseCurrency !== undefined) {
-    values.baseCurrency = assertCurrency(input.baseCurrency.trim().toUpperCase(), 'base currency');
+    const nextBaseCurrency = assertCurrency(
+      input.baseCurrency.trim().toUpperCase(),
+      'base currency',
+    );
+    if (nextBaseCurrency !== portfolio.baseCurrency) {
+      // The emptiness check and the change are one conditional UPDATE, so a
+      // concurrent transaction or valuation cannot be bypassed by a stale read.
+      const updated = await updatePortfolioBaseCurrencyIfEmpty(
+        db,
+        portfolioId,
+        nextBaseCurrency,
+        nowIso,
+      );
+      if (!updated) {
+        const ledger = await countPortfolioLedgerRows(db, portfolioId);
+        throw new DomainError(
+          'CONFLICT',
+          'The base currency cannot be changed once transactions or valuations exist; historical rows preserve their original base currency.',
+          ledger,
+        );
+      }
+    } else {
+      values.baseCurrency = nextBaseCurrency;
+    }
   }
   if (input.fiscalYearStart !== undefined) {
     values.fiscalYearStart = requireFiscalYearStart(input.fiscalYearStart);

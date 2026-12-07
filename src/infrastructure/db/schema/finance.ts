@@ -1,5 +1,13 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+  check,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
 import { users } from './auth';
 
 /**
@@ -24,6 +32,24 @@ export const portfolios = sqliteTable(
     index('idx_portfolios_owner').on(table.ownerUserId),
     check('portfolios_archived_check', sql`${table.isArchived} in (0, 1)`),
   ],
+);
+
+/**
+ * Serialises ledger writes with a database-enforced version per portfolio.
+ * A writer inserts the next version and its transaction in one D1 batch; a
+ * concurrent writer using the same expected version hits the composite primary
+ * key, so the whole batch is rolled back atomically.
+ */
+export const ledgerWriteGuards = sqliteTable(
+  'ledger_write_guards',
+  {
+    portfolioId: text('portfolio_id')
+      .notNull()
+      .references(() => portfolios.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.portfolioId, table.version] })],
 );
 
 /**
@@ -214,3 +240,4 @@ export type NewTransactionRow = typeof transactions.$inferInsert;
 export type AssetValuationRow = typeof assetValuations.$inferSelect;
 export type NewAssetValuationRow = typeof assetValuations.$inferInsert;
 export type AuditLogRow = typeof auditLog.$inferSelect;
+export type NewAuditLogRow = typeof auditLog.$inferInsert;

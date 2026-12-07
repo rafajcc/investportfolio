@@ -165,8 +165,11 @@ No writes, no cache, deterministic output.
 1. `POST /api/portfolios/:id/transactions` with a validated payload.
 2. Business validation: instrument exists, currency exists, sell does not exceed open lots
    (`allow_short = false`), amount signs consistent.
-3. Insert the transaction + audit row in `db.batch()` (one query invocation).
-4. Return the created transaction. **No derived state is written.**
+3. Insert the transaction, its ledger-version guard and its audit row in one `db.batch()` (one atomic
+   query invocation; a failure in any statement, including the audit insert, rolls the whole write
+   back).
+4. Return the created transaction. **No derived state is written.** A supplied `external_ref` is unique
+   per portfolio: an identical retry returns the stored transaction, a conflicting reuse returns `CONFLICT`.
 5. The next read reflects the change automatically.
 
 Corrections are new linked transactions; the original is never updated.

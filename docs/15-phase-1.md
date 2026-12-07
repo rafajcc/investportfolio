@@ -110,7 +110,8 @@ price, gross amount, commission, taxes, withholding tax, signed `cash_effect`, c
 `base_currency` at entry time, note, external reference, `correction_of`, timestamp and creator.
 
 `cash_effect` is the authoritative signed cash movement. `(portfolio_id, external_ref)` is unique when
-an external reference is supplied, preparing idempotent future imports.
+an external reference is supplied; an identical retry returns the stored transaction, while a different
+payload under the same reference is rejected.
 
 ### `asset_valuations`
 
@@ -121,37 +122,41 @@ assertion (it is not a ledger row). This is the only Phase 1 valuation source.
 ### `audit_log`
 
 Append-only identifiers and non-sensitive metadata for portfolio, account, asset, transaction,
-correction and valuation writes. Amounts and secrets are not copied into it.
+correction and valuation writes. Amounts and secrets are not copied into it. For a ledger write the
+audit row is inserted in the same D1 batch as the transaction and its version guard, so a failed audit
+insert rolls the whole write back instead of leaving an unaudited financial row.
 
 ## 4. Decimal and rounding rules
 
-`decimal.js` is configured with internal precision `28` and half-even rounding. Persistence uses the
+`decimal.js` is configured with internal precision `80` and half-even rounding. Internal precision is
+wider than any accepted input so products and sums keep every accepted digit. Persistence uses the
 canonical scales from [06-financial-calculations.md](./06-financial-calculations.md):
 
-| Field      | Scale      |
-| ---------- | ---------- |
-| Quantity   | 12         |
-| Unit price | 10         |
-| Money      | 8          |
-| FX rate    | 12         |
-| Display    | 2, half-up |
+| Field      | Scale      | Input limit                  |
+| ---------- | ---------- | ---------------------------- |
+| Quantity   | 12         | 12 dp, 28 significant digits |
+| Unit price | 10         | 10 dp, 28 significant digits |
+| Money      | 8          | 8 dp, 28 significant digits  |
+| FX rate    | 12         | 12 dp, 28 significant digits |
+| Display    | 2, half-up | —                            |
 
-Amounts are stored as canonical decimal `TEXT` (`normaliseDecimal` removes trailing zeros), never as
-floating point. Allocation uses a deterministic largest-remainder method so per-lot proceeds sum
-exactly to the disposal proceeds.
+Over-precision is rejected with `INVALID_DECIMAL` before any calculation; accepted input is never
+silently rounded. Amounts are stored as canonical decimal `TEXT` (`normaliseDecimal` removes trailing
+zeros), never as floating point. Allocation uses a deterministic largest-remainder method so per-lot
+proceeds sum exactly to the disposal proceeds.
 
 ## 5. Transaction semantics
 
-| Type            | Quantity        | Cash effect (`cash_effect`)             | Notes                                            |
-| --------------- | --------------- | --------------------------------------- | ------------------------------------------------ |
-| `BUY`           | positive        | `-(gross + commission + taxes + wht)`   | Fees increase FIFO cost basis                    |
-| `SELL`          | stored negative | `+(gross - commission - taxes - wht)`   | Consumes lots in the same account                |
-| `DIVIDEND`      | null            | `+(gross - withholding - taxes - comm)` | Gross, withholding and net are all preserved     |
-| `DEPOSIT`       | null            | `+amount`                               | No fees/taxes                                    |
-| `WITHDRAWAL`    | null            | `-amount`                               | No fees/taxes                                    |
-| `FEE` / `TAX`   | null            | `-amount`                               | Optional `grossAmount` or matching fee/tax field |
-| `FX_CONVERSION` | null            | `-source amount`                        | Also credits `source × rate` in target currency  |
-| `ADJUSTMENT`    | signed delta    | caller-supplied delta, default `0`      | Must reference the corrected transaction         |
+| Type            | Quantity        | Cash effect (`cash_effect`)                            | Notes                                            |
+| --------------- | --------------- | ------------------------------------------------------ | ------------------------------------------------ |
+| `BUY`           | positive        | `-(gross + commission + taxes + wht)`                  | Fees increase FIFO cost basis                    |
+| `SELL`          | stored negative | `+(gross - commission - taxes - wht)`                  | Consumes lots in the same account                |
+| `DIVIDEND`      | null            | `+(gross - withholding - taxes - comm)`                | Gross, withholding and net are all preserved     |
+| `DEPOSIT`       | null            | `+amount`                                              | No fees/taxes                                    |
+| `WITHDRAWAL`    | null            | `-amount`                                              | No fees/taxes                                    |
+| `FEE` / `TAX`   | null            | `-amount`                                              | Optional `grossAmount` or matching fee/tax field |
+| `FX_CONVERSION` | null            | `-source amount`                                       | Also credits `source × rate` in target currency  |
+| `ADJUSTMENT`    | signed delta    | derived for quantity corrections; manual for cash-only | Must reference the corrected transaction         |
 
 Rules enforced by the domain layer:
 
@@ -160,10 +165,38 @@ Rules enforced by the domain layer:
   transaction may omit it and must use `1` if supplied.
 - Buy/sell/adjustment-with-quantity transactions must use the asset quote currency.
 - A SELL cannot exceed the lots held in that account; the request fails with `INSUFFICIENT_LOTS`.
-- Only `ADJUSTMENT` may carry `correctionOf`, and an adjustment cannot itself be corrected.
-- A correction cannot predate the original and never updates the original row.
+- Only `ADJUSTMENT` may carry `correctionOf`, and an adjustment cannot itself be corrected. Generic
+  `POST /transactions` refuses to create an `ADJUSTMENT`; corrections must use the dedicated endpoint.
+- A correction cannot predate the original and never updates the original row. Account, asset and
+  currency are inherited from the original, so a correction cannot target another holding.
+- Quantity corrections support only a negative delta on a `BUY` and a positive delta on a `SELL`.
+  Positive `BUY` deltas, negative `SELL` deltas, and quantity deltas on `DIVIDEND`, `DEPOSIT`,
+  `WITHDRAWAL`, `FEE`, `TAX` or `FX_CONVERSION` are rejected; those types accept cash-only corrections.
+- A negative quantity correction reduces the corrected acquisition's own remaining lot at its
+  original FIFO cost and recognizes no realized result. A positive quantity correction of a sale
+  restores the original lots and reverses its result proportionally; cumulative reversals cannot
+  exceed the quantity sold, and corrections never create a new lot at the correction price.
+- A sale reversal is rejected with `INVALID_CORRECTION` when a later disposal exists on the same
+  account and asset. Restoring earlier units would misattribute those later FIFO results; a new
+  compensating trade is required instead.
+- `cash_effect` is derived from the persisted rounded gross/commission/tax components, so the
+  documented cash identity holds exactly at the money storage scale.
+- A quantity correction is a mechanical reversal: its cash effect is derived from the correction's
+  gross and fees and must offset the corrected trade. A supplied value that contradicts the quantity
+  and gross is rejected with `INVALID_CORRECTION`. Cash-only corrections have no quantity to derive
+  from, so their signed cash delta stays manual.
+- The transaction row, its ledger-version guard and its audit event are written in one D1 batch. If
+  any part fails, including the audit insert, nothing is persisted; there is no financial row without
+  an audit row. `(portfolio_id, external_ref)` is unique when a reference is supplied and is treated as
+  an idempotency key: an identical retry returns the stored transaction, while a different payload under
+  the same reference is rejected with `CONFLICT` rather than appended twice.
+- A single ledger replay is limited to **5,000 transactions** (`MAX_TRANSACTIONS_INLINE`); requests
+  above the limit return `LIMIT_EXCEEDED` with a narrower-range suggestion.
 - Gross amount, when supplied for a buy/sell, must match quantity × unit price at money scale.
 - FX target amount, when supplied, must match source × rate at money scale.
+- Ledger writes claim a database-enforced `(portfolio_id, version)` and insert atomically with the
+  transaction; a concurrent writer re-validates instead of double-inserting a sale.
+- The base currency cannot change once any transaction or valuation exists (`CONFLICT`).
 
 ## 6. FIFO, cash and positions
 
@@ -236,8 +269,8 @@ All routes below require a valid session and the existing CSRF rules for mutatio
 `accountId`, `type`, `from`, `to` and `limit` (max 500).
 
 Domain errors map to HTTP as follows: `NOT_FOUND` → 404, `CONFLICT` → 409,
-`INSUFFICIENT_LOTS` → 422, all other expected validation/currency/correction errors → 400. Errors use
-the existing `{ "error": { "code", "message", "requestId" } }` envelope.
+`INSUFFICIENT_LOTS` and `LIMIT_EXCEEDED` → 422, all other expected validation/currency/correction
+errors → 400. Errors use the existing `{ "error": { "code", "message", "requestId" } }` envelope.
 
 ## 8. UI
 
@@ -288,20 +321,21 @@ the signed payload, making the rejection deterministic.
 
 ## 10. Deliberate deviations and limitations
 
-| Item                                                | Phase 1 status                                                                                          |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `financial_accounts` / `assets` naming              | Used instead of `accounts` / `instruments`, preserving the documented semantics                         |
-| `correction_of` column                              | Used instead of a separate `transaction_links` table                                                    |
-| Corporate actions (splits, mergers, spinoffs)       | Not implemented; unsupported actions are rejected rather than guessed                                   |
-| `ADJUSTMENT` negative quantity                      | Consumes lots at zero proceeds, so it can produce a negative realized result; it is a delta, not a sale |
-| Manual total-value valuations                       | Only manual unit prices are implemented; total-value override is later work                             |
-| Automatic prices/FX, provider adapters              | Not implemented; no network calls, no API keys                                                          |
-| CSV/Excel importers                                 | Seam preserved through `external_ref` uniqueness; no importer code                                      |
-| Dividend forecasts/events                           | Data model keeps gross, withholding, net and FX; no forecast engine                                     |
-| Full net worth / pensions / physical gold valuation | Asset catalog accepts the types; no cross-asset net-worth calculation                                   |
-| TWR, XIRR, drawdown, allocation charts              | Not implemented; Phase 4 territory                                                                      |
-| Derived persistence                                 | None; lots, cash, positions and valuations are rebuilt on read                                          |
-| Deployment                                          | Still not deployed; Phase 0 owner gate applies                                                          |
+| Item                                                | Phase 1 status                                                                                 |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `financial_accounts` / `assets` naming              | Used instead of `accounts` / `instruments`, preserving the documented semantics                |
+| `correction_of` column                              | Used instead of a separate `transaction_links` table                                           |
+| Corporate actions (splits, mergers, spinoffs)       | Not implemented; unsupported actions are rejected rather than guessed                          |
+| `ADJUSTMENT` negative quantity                      | Reduces the corrected acquisition's own lot at zero realized result; it is a delta, not a sale |
+| Manual total-value valuations                       | Only manual unit prices are implemented; total-value override is later work                    |
+| Automatic prices/FX, provider adapters              | Not implemented; no network calls, no API keys                                                 |
+| CSV/Excel importers                                 | Seam preserved through `external_ref` uniqueness; no importer code                             |
+| Idempotency without `external_ref`                  | A retry that omits the reference can still create a second entry; supply a stable reference    |
+| Dividend forecasts/events                           | Data model keeps gross, withholding, net and FX; no forecast engine                            |
+| Full net worth / pensions / physical gold valuation | Asset catalog accepts the types; no cross-asset net-worth calculation                          |
+| TWR, XIRR, drawdown, allocation charts              | Not implemented; Phase 4 territory                                                             |
+| Derived persistence                                 | None; lots, cash, positions and valuations are rebuilt on read                                 |
+| Deployment                                          | Still not deployed; Phase 0 owner gate applies                                                 |
 
 ### Interpretation notes
 
@@ -314,6 +348,7 @@ the signed payload, making the rejection deterministic.
 ## 11. Phase 2 gate
 
 Phase 2 (valuation dashboard, charts, provider seams, performance) must not start without explicit
-authorization. The recommended next step is still the encrypted export/restore milestone from Phase 0,
-so real portfolio data is not entered without a tested way to get it back out. The Phase 1 schema and
-API are designed so importers and providers can be added without rewriting the ledger.
+authorization and is explicitly out of scope for the Phase 1 ledger remediation. The recommended next
+step is still the encrypted export/restore milestone from Phase 0, so real portfolio data is not
+entered without a tested way to get it back out. The Phase 1 schema and API are designed so importers
+and providers can be added without rewriting the ledger.

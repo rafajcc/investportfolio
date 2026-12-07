@@ -12,6 +12,7 @@ export type DomainErrorCode =
   | 'VALIDATION_ERROR'
   | 'CURRENCY_MISMATCH'
   | 'INSUFFICIENT_LOTS'
+  | 'LIMIT_EXCEEDED'
   | 'NOT_FOUND'
   | 'CONFLICT';
 

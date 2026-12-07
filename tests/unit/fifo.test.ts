@@ -109,7 +109,8 @@ describe('FIFO lot engine', () => {
     expect(original.quantity).toBe('10');
     expect(result.positions[0]!.quantity).toBe('8');
     expect(result.positions[0]!.remainingFifoCost).toBe('800');
-    expect(result.positions[0]!.realizedResult).toBe('-200');
+    // A technical correction reduces the lot; it does not recognize a disposal.
+    expect(result.positions[0]!.realizedResult).toBe('0');
     expect(result.consumptions[0]!.reason).toBe('adjustment');
   });
 });

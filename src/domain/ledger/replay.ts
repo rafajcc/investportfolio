@@ -1,4 +1,6 @@
+import { DomainError } from '../errors';
 import type { LedgerReplayResult, LedgerTransaction, PositionValuation } from './types';
+import { MAX_TRANSACTIONS_INLINE } from './limits';
 import { applyTransactionToCash, createCashState, serialiseCash } from './cash';
 import {
   applyTransactionToLots,
@@ -33,6 +35,14 @@ export function replayLedger(
   transactions: readonly LedgerTransaction[],
   options: ReplayOptions = {},
 ): LedgerReplayResult {
+  if (transactions.length > MAX_TRANSACTIONS_INLINE) {
+    throw new DomainError(
+      'LIMIT_EXCEEDED',
+      `A single ledger replay is limited to ${MAX_TRANSACTIONS_INLINE} transactions; narrow the date range.`,
+      { limit: MAX_TRANSACTIONS_INLINE, requested: transactions.length },
+    );
+  }
+
   const ordered = sortLedgerTransactions(transactions);
   const fifoState = createFifoState();
   const cashState = createCashState();

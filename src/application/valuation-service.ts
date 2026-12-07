@@ -58,24 +58,31 @@ export async function upsertValuation(
     throw new DomainError('CURRENCY_MISMATCH', 'A valuation must use the asset quote currency.');
   }
 
-  const unitPrice = normaliseInputDecimal(input.unitPrice, SCALES.unitPrice);
+  const unitPrice = normaliseInputDecimal(
+    input.unitPrice,
+    SCALES.unitPrice,
+    'valuation unit price',
+  );
   if (!parseDecimal(unitPrice).isPositive()) {
     throw new DomainError('VALIDATION_ERROR', 'Valuation unit price must be positive.');
   }
 
   const fxText = optionalText(input.fxRateToBase);
+  if (currency === portfolio.baseCurrency && fxText) {
+    const suppliedFx = parseDecimal(normaliseInputDecimal(fxText, SCALES.fx, 'FX rate to base'));
+    if (!suppliedFx.equals(1)) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        'FX rate to base must be 1 when the valuation is already in the base currency.',
+      );
+    }
+  }
   const fxRateToBase =
     currency === portfolio.baseCurrency
       ? '1'
       : fxText
-        ? normaliseInputDecimal(fxText, SCALES.fx)
+        ? normaliseInputDecimal(fxText, SCALES.fx, 'FX rate to base')
         : null;
-  if (currency === portfolio.baseCurrency && fxText && fxText !== '1') {
-    throw new DomainError(
-      'VALIDATION_ERROR',
-      'FX rate to base must be 1 when the valuation is already in the base currency.',
-    );
-  }
   if (fxRateToBase === null) {
     throw new DomainError(
       'VALIDATION_ERROR',

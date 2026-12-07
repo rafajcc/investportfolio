@@ -20,12 +20,15 @@ The UI must not show a metric whose tier is not yet enabled. A missing prerequis
 
 ## 1. Numeric foundation
 
-- Library: `decimal.js` with `precision: 28`, `rounding: Decimal.ROUND_HALF_EVEN`,
-  `toExpPos: 40`, `toExpNeg: -40`.
-- All inputs are canonical decimal strings. No `parseFloat`, no `Number()` on monetary values, no
-  unary `+`.
+- Library: `decimal.js` with `precision: 80`, `rounding: Decimal.ROUND_HALF_EVEN`,
+  `toExpPos: 100`, `toExpNeg: -100`. Internal precision is wider than any accepted input (28
+  significant digits) so products and sums do not lose digits before persistence.
+- All accepted inputs use canonical decimal strings. No `parseFloat`, no `Number()` on monetary
+  values, no unary `+`.
+- User input is rejected before calculation when it exceeds the field scale (quantity 12, price 10,
+  money 8, FX 12 decimal places) or 28 significant digits. Accepted input is never silently rounded.
 - Intermediate results are **never rounded**. Rounding happens only:
-  1. when persisting to a column with a declared scale (half-even),
+  1. when persisting a computed value to a column with a declared scale (half-even),
   2. when rendering to the user (half-up, currency-specific minor units).
 - Division must specify a scale where the result is stored (e.g. unit cost 10 dp, FX 12 dp).
 - Comparison uses `Decimal#cmp`, never `===`.
@@ -50,7 +53,35 @@ The UI must not show a metric whose tier is not yet enabled. A missing prerequis
 | CORRECTION            | —        | —            | linked reversal + replacement                                         |
 
 `gross_amount`, `fees`, `taxes` are non-negative magnitudes. `cash_effect` is signed and is the
-authoritative cash movement. A domain validator asserts consistency per type before insert.
+authoritative cash movement. A domain validator asserts consistency per type before insert. Cash
+effects are derived from the **rounded gross, commission and tax components that are persisted**, so
+`gross ± fees/taxes = cash_effect` holds exactly at the storage scale (money 8 dp).
+
+An `ADJUSTMENT` is a **technical correction**, not a new economic trade. A negative quantity reduces
+the corrected acquisition's own remaining lot at its original FIFO unit cost and recognizes no
+realized result. A positive quantity correcting a sale restores the units that sale consumed and
+reverses the recognized result proportionally; it does not create a new lot at the correction price,
+and cumulative reversals cannot exceed the quantity originally sold. The original row and its links
+remain visible. Genuine economic changes are recorded as new trades, not as corrections.
+
+Only a **negative quantity delta on a `BUY`** and a **positive quantity delta on a `SELL`** are
+supported quantity corrections. Positive `BUY` deltas, negative `SELL` deltas, and quantity deltas on
+`DIVIDEND`, `DEPOSIT`, `WITHDRAWAL`, `FEE`, `TAX` or `FX_CONVERSION` are rejected; those types accept
+cash-only corrections. Corrections use the dedicated endpoint and one shared validation path, so the
+original must exist in the same portfolio, must not be an `ADJUSTMENT`, and the correction cannot
+predate the original. A sale reversal is rejected when a later disposal exists on the same account and
+asset, because restoring earlier units would change the FIFO attribution of that later disposal. A new
+compensating trade is then required; Phase 1 does not rebuild history.
+
+A correction with a quantity is a **mechanical reversal**, so its cash effect is not free-form. For a
+buy reduction the correction refunds `gross + fees`; for a sale reversal it pays back
+`gross − fees`. A supplied `cashEffect` that contradicts the quantity, price and gross is rejected
+with `INVALID_CORRECTION`, and an omitted value is derived. Cash-only corrections have no quantity to
+derive from, so they keep a deliberate manual signed delta. The transaction row, its version guard and
+its audit event are inserted in one D1 batch: a failed audit write rolls the financial row back, so
+there is never a ledger entry without its audit record. A transaction that supplies an `external_ref` is
+idempotent per portfolio: an identical retry returns the stored row, while a conflicting payload under
+the same reference is rejected.
 
 ## 3. FIFO lot engine
 

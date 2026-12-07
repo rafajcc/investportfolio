@@ -40,6 +40,7 @@ function domainStatus(code: DomainError['code']): 400 | 404 | 409 | 422 {
     case 'CONFLICT':
       return 409;
     case 'INSUFFICIENT_LOTS':
+    case 'LIMIT_EXCEEDED':
       return 422;
     default:
       return 400;

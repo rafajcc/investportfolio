@@ -13,6 +13,7 @@ import {
   type PortfolioDetail,
 } from '../../shared/finance-contracts';
 import { api, type ApiResult } from '../api/client';
+import { displayMoney } from '../format';
 
 interface DashboardPageProps {
   session: SessionResponse;
@@ -25,18 +26,6 @@ const CREATABLE_TYPES = LEDGER_TRANSACTION_TYPES.filter((type) => type !== 'ADJU
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
-}
-
-function displayMoney(value: string | null | undefined, currency: string): string {
-  if (value === null || value === undefined || value === '') {
-    return '—';
-  }
-  const negative = value.startsWith('-');
-  const unsigned = negative ? value.slice(1) : value;
-  const [integer = '0', fraction = ''] = unsigned.split('.');
-  const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/gu, ',');
-  const decimals = fraction.padEnd(2, '0').slice(0, 2);
-  return `${negative ? '−' : ''}${grouped}.${decimals} ${currency}`;
 }
 
 function displayQuantity(value: string | null): string {
@@ -601,14 +590,22 @@ export function DashboardPage({
             </form>
 
             {selectedPortfolio ? (
-              <button
-                type="button"
-                className="link-button left-link"
-                onClick={() => void handleArchive()}
-                disabled={busy}
-              >
-                {selectedPortfolio.isArchived ? 'Restore portfolio' : 'Archive portfolio'}
-              </button>
+              <>
+                <p className="muted small">
+                  Base currency: <strong>{selectedPortfolio.baseCurrency}</strong>.{' '}
+                  {transactions.length > 0 || valuations.length > 0
+                    ? 'It is locked because transactions or valuations already exist; historical rows keep the base currency they were recorded with.'
+                    : 'It can still be changed while the ledger is empty.'}
+                </p>
+                <button
+                  type="button"
+                  className="link-button left-link"
+                  onClick={() => void handleArchive()}
+                  disabled={busy}
+                >
+                  {selectedPortfolio.isArchived ? 'Restore portfolio' : 'Archive portfolio'}
+                </button>
+              </>
             ) : null}
           </section>
 
@@ -1443,6 +1440,29 @@ interface HistoryRowProps {
   onCancel: () => void;
 }
 
+/**
+ * Mirrors the application-layer correction rules in the UI: only a BUY accepts a
+ * negative quantity delta and only a SELL accepts a positive reversal delta.
+ */
+function quantitySignError(type: LedgerTransactionType, value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed === '') {
+    return null;
+  }
+  const negative = trimmed.startsWith('-');
+  const unsigned = negative ? trimmed.slice(1) : trimmed.replace(/^\+/u, '');
+  if (/^0+(?:\.0*)?$/u.test(unsigned)) {
+    return null;
+  }
+  if (type === 'BUY' && !negative) {
+    return 'A buy correction quantity must be negative.';
+  }
+  if (type === 'SELL' && negative) {
+    return 'A sale reversal quantity must be positive.';
+  }
+  return null;
+}
+
 function HistoryRow({
   transaction,
   assetName,
@@ -1458,12 +1478,22 @@ function HistoryRow({
   const [cashEffect, setCashEffect] = useState('');
   const [note, setNote] = useState('');
 
+  const quantityCorrectionSupported = transaction.type === 'BUY' || transaction.type === 'SELL';
+  const signError = quantityCorrectionSupported
+    ? quantitySignError(transaction.type, quantity)
+    : null;
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (signError) {
+      return;
+    }
     const payload: Record<string, unknown> = {};
-    if (quantity.trim() !== '') payload.quantity = quantity.trim();
-    if (unitPrice.trim() !== '') payload.unitPrice = unitPrice.trim();
-    if (grossAmount.trim() !== '') payload.grossAmount = grossAmount.trim();
+    if (quantityCorrectionSupported) {
+      if (quantity.trim() !== '') payload.quantity = quantity.trim();
+      if (unitPrice.trim() !== '') payload.unitPrice = unitPrice.trim();
+      if (grossAmount.trim() !== '') payload.grossAmount = grossAmount.trim();
+    }
     if (cashEffect.trim() !== '') payload.cashEffect = cashEffect.trim();
     if (note.trim() !== '') payload.note = note.trim();
     onCorrect(payload);
@@ -1534,33 +1564,49 @@ function HistoryRow({
           <td colSpan={10}>
             <form className="correction-form" onSubmit={submit}>
               <p className="tiny muted">
-                Corrections are append-only ADJUSTMENT deltas referencing {transaction.id}. Enter a
-                negative quantity to remove units, and a positive cash effect for a refund.
+                Corrections are append-only ADJUSTMENT deltas referencing {transaction.id}. They are
+                technical corrections, not new trades.{' '}
+                {transaction.type === 'BUY'
+                  ? 'A buy correction accepts only a negative quantity delta: it reduces the corrected acquisition without recognizing a realized result.'
+                  : transaction.type === 'SELL'
+                    ? 'A sale reversal accepts only a positive quantity delta: it restores the original FIFO lots and is rejected when later disposals already changed FIFO history.'
+                    : 'This transaction type supports cash-only corrections; quantity deltas are not allowed.'}{' '}
+                {quantityCorrectionSupported
+                  ? 'A quantity correction derives the cash effect automatically from the corrected amount; enter one only for a cash-only correction.'
+                  : 'Enter the signed cash movement for this correction.'}
               </p>
-              <label>
-                Quantity delta
-                <input
-                  inputMode="decimal"
-                  value={quantity}
-                  onChange={(event) => setQuantity(event.target.value)}
-                />
-              </label>
-              <label>
-                Unit price
-                <input
-                  inputMode="decimal"
-                  value={unitPrice}
-                  onChange={(event) => setUnitPrice(event.target.value)}
-                />
-              </label>
-              <label>
-                Gross amount
-                <input
-                  inputMode="decimal"
-                  value={grossAmount}
-                  onChange={(event) => setGrossAmount(event.target.value)}
-                />
-              </label>
+              {quantityCorrectionSupported ? (
+                <>
+                  <label>
+                    Quantity delta
+                    <input
+                      inputMode="decimal"
+                      value={quantity}
+                      placeholder={
+                        transaction.type === 'BUY' ? 'Negative, e.g. -2' : 'Positive, e.g. 2'
+                      }
+                      onChange={(event) => setQuantity(event.target.value)}
+                    />
+                  </label>
+                  {signError ? <p className="form-error tiny">{signError}</p> : null}
+                  <label>
+                    Unit price
+                    <input
+                      inputMode="decimal"
+                      value={unitPrice}
+                      onChange={(event) => setUnitPrice(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Gross amount
+                    <input
+                      inputMode="decimal"
+                      value={grossAmount}
+                      onChange={(event) => setGrossAmount(event.target.value)}
+                    />
+                  </label>
+                </>
+              ) : null}
               <label>
                 Cash effect delta
                 <input
@@ -1574,7 +1620,11 @@ function HistoryRow({
                 <input value={note} onChange={(event) => setNote(event.target.value)} />
               </label>
               <div className="correction-actions">
-                <button type="submit" className="button primary" disabled={busy}>
+                <button
+                  type="submit"
+                  className="button primary"
+                  disabled={busy || signError !== null}
+                >
                   Record correction
                 </button>
                 <button type="button" className="button ghost" onClick={onCancel}>

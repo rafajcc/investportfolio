@@ -32,6 +32,13 @@ Scales (enforced in the domain, documented per column):
 
 Rules:
 
+- User input is validated against the declared scale **before** any calculation. A quantity with more
+  than 12 decimal places, a price with more than 10, money with more than 8, or an FX rate with more
+  than 12 is rejected (`INVALID_DECIMAL`), never silently rounded.
+- One user-supplied decimal may carry at most **28 significant digits**. This keeps accepted inputs
+  and their products inside Decimal.js internal precision, which is set to 80 rather than 28.
+- Computed values are rounded only when persisted to a column with a declared scale
+  (`toDecimalPlaces(scale, ROUND_HALF_EVEN)`); display uses half-up minor units.
 - Normalise on write (`Decimal#toFixed(scale)` after `toDecimalPlaces(scale, ROUND_HALF_EVEN)`),
   store without trailing zeros beyond the declared scale.
 - Never `SUM()` monetary columns in SQL. Aggregate in the domain layer (v1), or in a disposable cache

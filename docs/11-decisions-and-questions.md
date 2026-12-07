@@ -159,8 +159,10 @@ provider exists. Manual values are first-class and override automatic data for t
 `MAX_CHART_POINTS`, date ranges). No `projection_dirty_ranges`, no job cursors, no synchronous
 recomputation on write.
 **Consequences:** fits the 10 ms CPU limit for the expected dataset (thousands of transactions); larger
-histories return `LIMIT_EXCEEDED` with a narrower range. A single `portfolio_daily` cache is the only
-planned optimisation, and only after measurement.
+histories return `LIMIT_EXCEEDED` with a narrower range. The effective Phase 1 ledger cap is **5,000
+transactions per replay** (`MAX_TRANSACTIONS_INLINE`); a request that would exceed it returns
+`LIMIT_EXCEEDED` instead of loading an unbounded ledger. A single `portfolio_daily` cache is the only
+planned optimisation, and only after measurement. Phase 2 is explicitly out of scope for Phase 1.
 
 ### ADR-013 — No broker integration
 
@@ -235,6 +237,71 @@ code, market-data provider, chart or dashboard.
 `CLOUDFLARE_API_TOKEN`.
 **Consequences:** tests gate deployment and no push can deploy by accident. The owner must still
 provision D1, Worker secrets and the first deploy manually; these steps require account-owner access.
+
+### ADR-023 — Base currency is immutable once ledger data exists
+
+**Status:** accepted (Phase 1 audit correction)
+**Context:** transactions and valuations store the base currency and the historical `fx_rate_to_base`
+that applied when they were written. Changing the portfolio base afterwards would mix units without a
+recorded conversion rate.
+**Decision:** `PATCH /api/portfolios/:id` rejects a base-currency change with `CONFLICT` when any
+transaction or valuation exists. The check and the write are one conditional SQL `UPDATE` with
+`NOT EXISTS` guards, so a concurrent ledger write cannot slip between them. The UI labels the base
+currency as locked in that case.
+**Consequences:** a portfolio base can be corrected only while it is empty, even under concurrent
+writes. Converting an existing ledger requires a future explicit base-conversion feature with its own
+audit trail.
+
+### ADR-024 — Ledger writes are serialised by a database version guard
+
+**Status:** accepted (Phase 1 audit correction)
+**Context:** validation reads the ledger, then inserts. Two concurrent sales could both validate the
+same open position and both insert, creating an oversold ledger.
+**Decision:** each ledger-affecting write claims the next `(portfolio_id, version)` in
+`ledger_write_guards` and inserts the transaction together with its audit event in one D1 `batch`. D1
+executes the batch atomically; losing the version race rolls back the transaction insert, and a failed
+audit insert rolls the financial row back with it. The caller re-validates against the new version, so
+a concurrent oversell surfaces as `INSUFFICIENT_LOTS`, while unrelated writes retry.
+**Consequences:** no in-memory lock and no reliance on a single Worker isolate. The guarantee is
+database-enforced, and a persisted financial row always has its audit record. A writer that loses three
+consecutive races receives a controlled `CONFLICT`. `(portfolio_id, external_ref)` is the idempotency
+key: an identical retry returns the original transaction, while a different payload under the same
+reference is rejected with `CONFLICT`. Without a reference a lost response can still be retried twice.
+
+### ADR-025 — Corrections are technical; economic changes are new trades
+
+**Status:** accepted (Phase 1 audit correction, tightened by the post-fix review)
+**Decision:** an `ADJUSTMENT` reverses or reduces the corrected `BUY`/`SELL` without fabricating a
+realized result or a second FIFO cost. A negative quantity reduces the corrected acquisition's own
+remaining lot, not an older one. A positive quantity correcting a sale restores the original lots and
+reverses the sale's result proportionally, up to the quantity originally sold. User decimals are
+accepted only within the field scale and 28 significant digits; over-precision is rejected, not
+rounded.
+
+Quantity corrections are deliberately narrow: only a **negative delta on a `BUY`** and a **positive
+delta on a `SELL`** are supported. A positive `BUY` delta, a negative `SELL` delta, and any quantity
+delta on `DIVIDEND`, `DEPOSIT`, `WITHDRAWAL`, `FEE`, `TAX` or `FX_CONVERSION` are rejected with
+`INVALID_CORRECTION`. Cash-only corrections remain available for those types. There is one shared
+validation path: corrections must use the dedicated correction endpoint, the original must exist in
+the same portfolio and must not itself be an `ADJUSTMENT`, the correction cannot predate the
+original, and account, asset and currency are inherited from the original. Generic
+`POST /transactions` refuses to create an `ADJUSTMENT`, so it cannot bypass these checks.
+
+A sale reversal is also rejected with `INVALID_CORRECTION` when a later disposal exists on the same
+account and asset. Restoring units sold earlier would change the FIFO attribution of every later
+disposal, so the stored results would be inconsistent. A new compensating trade is required instead;
+Phase 1 does not rebuild history.
+
+A quantity correction is a mechanical reversal, so its cash effect is derived from the correction's
+gross and fees: a buy reduction refunds, a sale reversal pays back. A caller-supplied cash effect that
+contradicts the quantity, price and gross is rejected; an omitted one is derived. Cash-only
+corrections have no quantity to derive from and keep a manual signed delta. This prevents a correction
+from reducing a position while moving cash in the opposite direction.
+
+**Consequences:** corrections remain traceable through `correction_of` and append-only rows. Genuine
+changes of intent (different price, different quantity as a new decision) must be entered as a new
+transaction, not as a correction. The accepted correction matrix and late-reversal rule are enforced
+identically by the API, the domain replay and the UI.
 
 ---
 

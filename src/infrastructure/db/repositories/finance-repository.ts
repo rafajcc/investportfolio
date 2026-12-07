@@ -1,10 +1,12 @@
-import { and, asc, desc, eq, gte, lte, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, lte, max, notExists, type SQL } from 'drizzle-orm';
+import { MAX_TRANSACTIONS_INLINE } from '../../../domain/ledger/limits';
 import type { Database } from '../client';
 import {
   assetValuations,
   assets,
   auditLog,
   financialAccounts,
+  ledgerWriteGuards,
   portfolios,
   transactions,
   type AssetRow,
@@ -12,6 +14,7 @@ import {
   type FinancialAccountRow,
   type NewAssetRow,
   type NewAssetValuationRow,
+  type NewAuditLogRow,
   type NewFinancialAccountRow,
   type NewPortfolioRow,
   type NewTransactionRow,
@@ -46,6 +49,39 @@ export async function updatePortfolio(
   value: Partial<NewPortfolioRow>,
 ): Promise<PortfolioRow | undefined> {
   const rows = await db.update(portfolios).set(value).where(eq(portfolios.id, id)).returning();
+  return rows[0];
+}
+
+/**
+ * Changes the base currency in one conditional UPDATE. The `NOT EXISTS` guards
+ * make the emptiness check and the write a single atomic statement, so a
+ * transaction or valuation inserted concurrently cannot slip between a read and
+ * the update. Returns `undefined` when the portfolio is missing or not empty.
+ */
+export async function updatePortfolioBaseCurrencyIfEmpty(
+  db: Database,
+  id: string,
+  baseCurrency: string,
+  nowIso: string,
+): Promise<PortfolioRow | undefined> {
+  const rows = await db
+    .update(portfolios)
+    .set({ baseCurrency, updatedAt: nowIso })
+    .where(
+      and(
+        eq(portfolios.id, id),
+        notExists(
+          db.select({ one: count() }).from(transactions).where(eq(transactions.portfolioId, id)),
+        ),
+        notExists(
+          db
+            .select({ one: count() })
+            .from(assetValuations)
+            .where(eq(assetValuations.portfolioId, id)),
+        ),
+      ),
+    )
+    .returning();
   return rows[0];
 }
 
@@ -161,11 +197,44 @@ export async function listTransactionsForReplay(
     conditions.push(lte(transactions.tradeDate, asOf));
   }
 
+  // Fetch one extra row so the domain can distinguish "at the limit" from
+  // "over the limit" without ever loading an unbounded ledger.
   return db
     .select()
     .from(transactions)
     .where(and(...conditions))
-    .orderBy(asc(transactions.tradeDate), asc(transactions.createdAt), asc(transactions.id));
+    .orderBy(asc(transactions.tradeDate), asc(transactions.createdAt), asc(transactions.id))
+    .limit(MAX_TRANSACTIONS_INLINE + 1);
+}
+
+export async function countPortfolioLedgerRows(
+  db: Database,
+  portfolioId: string,
+): Promise<{ transactions: number; valuations: number }> {
+  const transactionRow = await db
+    .select({ value: count() })
+    .from(transactions)
+    .where(eq(transactions.portfolioId, portfolioId))
+    .get();
+  const valuationRow = await db
+    .select({ value: count() })
+    .from(assetValuations)
+    .where(eq(assetValuations.portfolioId, portfolioId))
+    .get();
+
+  return {
+    transactions: transactionRow?.value ?? 0,
+    valuations: valuationRow?.value ?? 0,
+  };
+}
+
+export async function getLedgerVersion(db: Database, portfolioId: string): Promise<number> {
+  const row = await db
+    .select({ version: max(ledgerWriteGuards.version) })
+    .from(ledgerWriteGuards)
+    .where(eq(ledgerWriteGuards.portfolioId, portfolioId))
+    .get();
+  return row?.version ?? 0;
 }
 
 export async function getTransaction(
@@ -181,6 +250,21 @@ export async function getTransaction(
     .get();
 }
 
+export async function getTransactionByExternalRef(
+  db: Database,
+  portfolioId: string,
+  externalRef: string,
+): Promise<TransactionRow | undefined> {
+  return db
+    .select()
+    .from(transactions)
+    .where(
+      and(eq(transactions.portfolioId, portfolioId), eq(transactions.externalRef, externalRef)),
+    )
+    .limit(1)
+    .get();
+}
+
 export async function insertTransaction(
   db: Database,
   value: NewTransactionRow,
@@ -189,6 +273,39 @@ export async function insertTransaction(
   const row = rows[0];
   if (!row) {
     throw new Error('Failed to insert transaction');
+  }
+  return row;
+}
+
+/**
+ * Appends the transaction, claims the next ledger version and records the audit
+ * event in one D1 batch. D1 executes a batch as one implicit transaction: if the
+ * guard loses the race or the audit insert fails, the transaction insert is
+ * rolled back too. The caller validates again against the new version before
+ * retrying, so concurrent oversells surface as INSUFFICIENT_LOTS rather than a
+ * double insert, and a failed audit never leaves a financial row behind.
+ */
+export async function insertTransactionGuarded(
+  db: Database,
+  portfolioId: string,
+  expectedVersion: number,
+  value: NewTransactionRow,
+  audit: NewAuditLogRow,
+  nowIso: string,
+): Promise<TransactionRow> {
+  const [, inserted] = await db.batch([
+    db.insert(ledgerWriteGuards).values({
+      portfolioId,
+      version: expectedVersion + 1,
+      createdAt: nowIso,
+    }),
+    db.insert(transactions).values(value).returning(),
+    db.insert(auditLog).values(audit),
+  ] as const);
+
+  const row = inserted[0];
+  if (!row) {
+    throw new Error('Failed to insert guarded transaction');
   }
   return row;
 }
