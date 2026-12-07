@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { editPortfolio } from '../../src/application/portfolio-service';
 import { createTransaction } from '../../src/application/transaction-service';
+import { getValuations, upsertValuation } from '../../src/application/valuation-service';
 import { DomainError } from '../../src/domain/errors';
 import { createDb } from '../../src/infrastructure/db/client';
 import { apiFetch, loginWithTotp } from '../helpers/api';
@@ -814,6 +815,149 @@ describe('Phase 1 second audit — financial entry and audit row are atomic', ()
     expect(history).toHaveLength(1);
     expect(history[0]!.id).toBe(retried.id);
     expect(await countTransactionAudits()).toBe(auditsBefore + 1);
+  });
+});
+
+describe('Phase 1 second audit — valuation and audit row are atomic', () => {
+  it('does not persist a valuation when the audit insert fails', async () => {
+    const portfolio = await createPortfolio('Valuation audit atomicity');
+    const asset = await createAsset('Valuation atomicity stock');
+
+    const testEnv = env as unknown as { DB: D1Database };
+    const owner = (await testEnv.DB.prepare('SELECT owner_user_id FROM portfolios WHERE id = ?')
+      .bind(portfolio.id)
+      .first()) as { owner_user_id: string } | null;
+    expect(owner).not.toBeNull();
+    const ownerId = owner!.owner_user_id;
+
+    const input = {
+      assetId: asset.id,
+      valuationDate: '2026-01-02',
+      unitPrice: '123.45',
+    };
+    const countValuations = async (): Promise<number> => {
+      const row = (await testEnv.DB.prepare(
+        'SELECT COUNT(*) AS count FROM asset_valuations WHERE portfolio_id = ?',
+      )
+        .bind(portfolio.id)
+        .first()) as { count: number } | null;
+      return row?.count ?? 0;
+    };
+    const countValuationAudits = async (action: string): Promise<number> => {
+      const row = (await testEnv.DB.prepare(
+        'SELECT COUNT(*) AS count FROM audit_log WHERE action = ? AND metadata LIKE ?',
+      )
+        .bind(action, `%${portfolio.id}%`)
+        .first()) as { count: number } | null;
+      return row?.count ?? 0;
+    };
+
+    const { db, wasTriggered } = failAuditInsert(testEnv.DB);
+    let error: unknown;
+    try {
+      await upsertValuation(db, ownerId, portfolio.id, input, '2026-01-02T00:00:00.000Z');
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(wasTriggered()).toBe(true);
+    expect((error as Error | undefined)?.message).toBe('simulated audit write failure');
+    expect(await countValuations()).toBe(0);
+    expect(await countValuationAudits('valuation.create')).toBe(0);
+
+    const retried = await upsertValuation(
+      createDb(testEnv.DB),
+      ownerId,
+      portfolio.id,
+      input,
+      '2026-01-02T00:00:01.000Z',
+    );
+    expect(retried.unitPrice).toBe('123.45');
+    expect(await countValuations()).toBe(1);
+    expect(await countValuationAudits('valuation.create')).toBe(1);
+
+    const valuations = await getValuations(createDb(testEnv.DB), ownerId, portfolio.id);
+    expect(valuations).toHaveLength(1);
+    expect(valuations[0]!.id).toBe(retried.id);
+  });
+
+  it('does not update a valuation when the audit insert fails', async () => {
+    const portfolio = await createPortfolio('Valuation update atomicity');
+    const asset = await createAsset('Valuation update stock');
+
+    const testEnv = env as unknown as { DB: D1Database };
+    const owner = (await testEnv.DB.prepare('SELECT owner_user_id FROM portfolios WHERE id = ?')
+      .bind(portfolio.id)
+      .first()) as { owner_user_id: string } | null;
+    expect(owner).not.toBeNull();
+    const ownerId = owner!.owner_user_id;
+    const realDb = createDb(testEnv.DB);
+
+    const initial = await upsertValuation(
+      realDb,
+      ownerId,
+      portfolio.id,
+      {
+        assetId: asset.id,
+        valuationDate: '2026-01-02',
+        unitPrice: '100',
+      },
+      '2026-01-02T00:00:00.000Z',
+    );
+
+    const { db, wasTriggered } = failAuditInsert(testEnv.DB);
+    let error: unknown;
+    try {
+      await upsertValuation(
+        db,
+        ownerId,
+        portfolio.id,
+        {
+          assetId: asset.id,
+          valuationDate: '2026-01-02',
+          unitPrice: '200',
+        },
+        '2026-01-02T00:00:01.000Z',
+      );
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(wasTriggered()).toBe(true);
+    expect((error as Error | undefined)?.message).toBe('simulated audit write failure');
+
+    const countUpdateAudits = async (): Promise<number> => {
+      const row = (await testEnv.DB.prepare(
+        "SELECT COUNT(*) AS count FROM audit_log WHERE action = 'valuation.update' AND entity_id = ?",
+      )
+        .bind(initial.id)
+        .first()) as { count: number } | null;
+      return row?.count ?? 0;
+    };
+    expect(await countUpdateAudits()).toBe(0);
+
+    const unchanged = await getValuations(realDb, ownerId, portfolio.id);
+    expect(unchanged).toHaveLength(1);
+    expect(unchanged[0]!.unitPrice).toBe('100');
+
+    const updated = await upsertValuation(
+      realDb,
+      ownerId,
+      portfolio.id,
+      {
+        assetId: asset.id,
+        valuationDate: '2026-01-02',
+        unitPrice: '200',
+      },
+      '2026-01-02T00:00:02.000Z',
+    );
+    expect(updated.id).toBe(initial.id);
+    expect(updated.unitPrice).toBe('200');
+    expect(await countUpdateAudits()).toBe(1);
+
+    const after = await getValuations(realDb, ownerId, portfolio.id);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.unitPrice).toBe('200');
   });
 });
 

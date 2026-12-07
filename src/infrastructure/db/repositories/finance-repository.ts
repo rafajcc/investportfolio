@@ -354,8 +354,12 @@ export async function getValuation(
 export async function insertValuation(
   db: Database,
   value: NewAssetValuationRow,
+  audit: NewAuditLogRow,
 ): Promise<AssetValuationRow> {
-  const rows = await db.insert(assetValuations).values(value).returning();
+  const [rows] = await db.batch([
+    db.insert(assetValuations).values(value).returning(),
+    db.insert(auditLog).values(audit),
+  ] as const);
   const row = rows[0];
   if (!row) {
     throw new Error('Failed to insert valuation');
@@ -367,12 +371,12 @@ export async function updateValuation(
   db: Database,
   id: string,
   value: Partial<NewAssetValuationRow>,
+  audit: NewAuditLogRow,
 ): Promise<AssetValuationRow | undefined> {
-  const rows = await db
-    .update(assetValuations)
-    .set(value)
-    .where(eq(assetValuations.id, id))
-    .returning();
+  const [rows] = await db.batch([
+    db.update(assetValuations).set(value).where(eq(assetValuations.id, id)).returning(),
+    db.insert(auditLog).values(audit),
+  ] as const);
   return rows[0];
 }
 

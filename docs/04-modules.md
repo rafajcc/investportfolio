@@ -69,19 +69,19 @@ Explicit assumptions are documented in [06-financial-calculations.md](./06-finan
 
 ## 6. `application` use cases
 
-| Use case             | Input                      | Output              | Side effects                       |
-| -------------------- | -------------------------- | ------------------- | ---------------------------------- |
-| `addTransaction`     | validated DTO              | created tx          | insert + audit in one batch        |
-| `correctTransaction` | original id, replacement   | correction pair     | inserts only, never updates        |
-| `importCsv`          | file + mapping             | import report       | idempotent on `external_id`        |
-| `getDashboard`       | portfolio, asOf            | snapshot            | reads + in-memory derivation       |
-| `derivePortfolio`    | portfolio, asOf            | lots/cash/positions | pure; no writes                    |
-| `setManualValuation` | instrument/date/value      | stored valuation    | upsert manual value + audit        |
-| `refreshQuotes`      | instrument list            | provider report     | writes prices                      |
-| `refreshFx`          | currency pairs, date range | provider report     | writes fx_rates                    |
-| `resolveInstrument`  | ISIN/ticker                | candidate list      | reads OpenFIGI, writes identifiers |
-| `runSyncJobs`        | batch size                 | jobs processed      | claims jobs, calls providers       |
-| `exportBackup`       | —                          | SQL/JSON stream     | read-only                          |
+| Use case             | Input                      | Output              | Side effects                             |
+| -------------------- | -------------------------- | ------------------- | ---------------------------------------- |
+| `addTransaction`     | validated DTO              | created tx          | insert + audit in one batch              |
+| `correctTransaction` | original id, replacement   | correction pair     | inserts only, never updates              |
+| `importCsv`          | file + mapping             | import report       | idempotent on `external_id`              |
+| `getDashboard`       | portfolio, asOf            | snapshot            | reads + in-memory derivation             |
+| `derivePortfolio`    | portfolio, asOf            | lots/cash/positions | pure; no writes                          |
+| `setManualValuation` | instrument/date/value      | stored valuation    | upsert manual value + audit in one batch |
+| `refreshQuotes`      | instrument list            | provider report     | writes prices                            |
+| `refreshFx`          | currency pairs, date range | provider report     | writes fx_rates                          |
+| `resolveInstrument`  | ISIN/ticker                | candidate list      | reads OpenFIGI, writes identifiers       |
+| `runSyncJobs`        | batch size                 | jobs processed      | claims jobs, calls providers             |
+| `exportBackup`       | —                          | SQL/JSON stream     | read-only                                |
 
 There is no `rebuildProjections` use case in v1: derived values are never persisted. If a memoized
 cache is added later, its rebuild is an admin-only, idempotent command.

@@ -123,8 +123,9 @@ assertion (it is not a ledger row). This is the only Phase 1 valuation source.
 
 Append-only identifiers and non-sensitive metadata for portfolio, account, asset, transaction,
 correction and valuation writes. Amounts and secrets are not copied into it. For a ledger write the
-audit row is inserted in the same D1 batch as the transaction and its version guard, so a failed audit
-insert rolls the whole write back instead of leaving an unaudited financial row.
+audit row is inserted in the same D1 batch as the transaction and its version guard, and for a manual
+valuation the audit row shares the batch with the insert/update. A failed audit insert rolls the whole
+write back instead of leaving an unaudited financial row.
 
 ## 4. Decimal and rounding rules
 

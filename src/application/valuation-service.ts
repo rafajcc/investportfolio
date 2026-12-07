@@ -7,12 +7,12 @@ import type { Database } from '../infrastructure/db/client';
 import {
   getAsset,
   getValuation,
-  insertAudit,
   insertValuation,
   listAssets,
   listValuations,
   updateValuation,
 } from '../infrastructure/db/repositories/finance-repository';
+import type { NewAuditLogRow } from '../infrastructure/db/schema';
 import type { AssetValuation } from '../shared/finance-contracts';
 import { requireOwnedPortfolio } from './access';
 import { toValuation } from './mappers';
@@ -94,40 +94,50 @@ export async function upsertValuation(
   }
 
   const existing = await getValuation(db, portfolioId, asset.id, valuationDate);
-  const row = existing
-    ? await updateValuation(db, existing.id, {
-        unitPrice,
-        currency,
-        fxRateToBase,
-        note: optionalText(input.note),
-        updatedAt: nowIso,
-      })
-    : await insertValuation(db, {
-        id: newId(),
-        portfolioId,
-        assetId: asset.id,
-        valuationDate,
-        unitPrice,
-        currency,
-        fxRateToBase,
-        note: optionalText(input.note),
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-
-  if (!row) {
-    throw new DomainError('NOT_FOUND', 'Valuation not found.');
-  }
-
-  await insertAudit(db, {
+  const rowId = existing?.id ?? newId();
+  const audit: NewAuditLogRow = {
     id: newId(),
     userId,
     action: existing ? 'valuation.update' : 'valuation.create',
     entityType: 'asset_valuation',
-    entityId: row.id,
+    entityId: rowId,
     metadata: JSON.stringify({ portfolioId, assetId: asset.id }),
     createdAt: nowIso,
-  });
+  };
+
+  const row = existing
+    ? await updateValuation(
+        db,
+        existing.id,
+        {
+          unitPrice,
+          currency,
+          fxRateToBase,
+          note: optionalText(input.note),
+          updatedAt: nowIso,
+        },
+        audit,
+      )
+    : await insertValuation(
+        db,
+        {
+          id: rowId,
+          portfolioId,
+          assetId: asset.id,
+          valuationDate,
+          unitPrice,
+          currency,
+          fxRateToBase,
+          note: optionalText(input.note),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        audit,
+      );
+
+  if (!row) {
+    throw new DomainError('NOT_FOUND', 'Valuation not found.');
+  }
 
   return toValuation(row, asset.name);
 }
