@@ -939,6 +939,12 @@ tbody tr:last-child td {
   margin: 0 0 0.35rem;
 }
 
+.stat-value {
+  font-size: 1.35rem;
+  font-weight: 650;
+  margin: 0 0 0.25rem;
+}
+
 @media (max-width: 760px) {
   .summary-grid {
     grid-template-columns: 1fr;

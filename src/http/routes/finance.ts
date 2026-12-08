@@ -37,6 +37,7 @@ import {
 } from '../../application/transaction-service';
 import { getValuations, upsertValuation } from '../../application/valuation-service';
 import { getFxRates, upsertFxRate } from '../../application/fx-rate-service';
+import { getDividendSummary } from '../../application/dividend-service';
 import type { PortfolioDetail } from '../../shared/finance-contracts';
 
 export const financeRoutes = new Hono<AppEnv>();
@@ -133,6 +134,12 @@ financeRoutes.get('/portfolios/:portfolioId/transactions', async (c) => {
   const portfolioId = requireParam(c, 'portfolioId');
   const filters = parseQuery(c, transactionQuerySchema);
   return c.json(await getTransactions(db, c.get('user').id, portfolioId, filters));
+});
+
+financeRoutes.get('/portfolios/:portfolioId/dividends', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  return c.json(await getDividendSummary(db, c.get('user').id, portfolioId));
 });
 
 financeRoutes.get('/portfolios/:portfolioId/evolution', async (c) => {

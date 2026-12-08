@@ -8,6 +8,7 @@ import type {
 import type {
   Asset,
   AssetValuation,
+  DividendSummary,
   FinancialAccount,
   FxRate,
   LedgerSnapshot,
@@ -220,6 +221,9 @@ export const api = {
     request<PortfolioEvolutionPoint[]>(
       `/api/portfolios/${encodeURIComponent(portfolioId)}/evolution`,
     ),
+
+  dividends: (portfolioId: string) =>
+    request<DividendSummary>(`/api/portfolios/${encodeURIComponent(portfolioId)}/dividends`),
 
   valuations: (portfolioId: string) =>
     request<AssetValuation[]>(`/api/portfolios/${encodeURIComponent(portfolioId)}/valuations`),

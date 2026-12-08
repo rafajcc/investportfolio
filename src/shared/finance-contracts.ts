@@ -99,6 +99,67 @@ export interface PortfolioEvolutionPoint {
   totalBaseValue: string;
 }
 
+/**
+ * Derived, base-currency dividend totals. Gross, withholding, taxes and
+ * commission come from the recorded dividend components; net is the actual cash
+ * received including append-only corrections. A cash-only correction adjusts net
+ * without pretending to split itself into gross or withholding.
+ */
+export interface DividendTotals {
+  grossAmount: string;
+  withholdingTax: string;
+  taxes: string;
+  commission: string;
+  deductions: string;
+  correctionAmount: string;
+  netAmount: string;
+  count: number;
+  correctedCount: number;
+}
+
+export interface DividendBreakdownGroup {
+  key: string;
+  label: string;
+  totals: DividendTotals;
+}
+
+export interface DividendEntry {
+  id: string;
+  tradeDate: string;
+  settlementDate: string | null;
+  assetId: string | null;
+  assetName: string | null;
+  accountId: string;
+  accountName: string | null;
+  currency: string;
+  grossAmount: string;
+  withholdingTax: string;
+  taxes: string;
+  commission: string;
+  netAmount: string;
+  fxRateToBase: string;
+  baseGrossAmount: string;
+  baseWithholdingTax: string;
+  baseTaxes: string;
+  baseCommission: string;
+  baseNetAmount: string;
+  correctionCount: number;
+  correctionAmount: string;
+  baseCorrectionAmount: string;
+  correctedNetAmount: string;
+  baseCorrectedNetAmount: string;
+  note: string | null;
+}
+
+export interface DividendSummary {
+  baseCurrency: string;
+  totals: DividendTotals;
+  byYear: DividendBreakdownGroup[];
+  byAsset: DividendBreakdownGroup[];
+  byAccount: DividendBreakdownGroup[];
+  entries: DividendEntry[];
+}
+
 export interface FxRate {
   id: string;
   portfolioId: string;

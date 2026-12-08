@@ -286,6 +286,46 @@ export async function listCorrectionsForTransactions(
   );
 }
 
+/**
+ * Dividend reporting reads the ledger directly; it is a projection, not a
+ * second dividend ledger. The extra row lets the caller detect an unbounded
+ * summary instead of silently truncating it.
+ */
+export async function listDividendTransactions(
+  db: Database,
+  portfolioId: string,
+): Promise<TransactionRow[]> {
+  return db
+    .select()
+    .from(transactions)
+    .where(and(eq(transactions.portfolioId, portfolioId), eq(transactions.type, 'DIVIDEND')))
+    .orderBy(asc(transactions.tradeDate), asc(transactions.createdAt), asc(transactions.id))
+    .limit(MAX_TRANSACTIONS_INLINE + 1);
+}
+
+/** Append-only ADJUSTMENT rows that correct the supplied dividends. */
+export async function listDividendCorrections(
+  db: Database,
+  portfolioId: string,
+  dividendIds: readonly string[],
+): Promise<TransactionRow[]> {
+  if (dividendIds.length === 0) {
+    return [];
+  }
+  return db
+    .select()
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.portfolioId, portfolioId),
+        eq(transactions.type, 'ADJUSTMENT'),
+        inArray(transactions.correctionOf, [...dividendIds]),
+      ),
+    )
+    .orderBy(asc(transactions.tradeDate), asc(transactions.createdAt), asc(transactions.id))
+    .limit(MAX_TRANSACTIONS_INLINE + 1);
+}
+
 export async function listTransactionsForReplay(
   db: Database,
   portfolioId: string,

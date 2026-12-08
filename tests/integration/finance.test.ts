@@ -19,6 +19,12 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return (await response.json()) as T;
 }
 
+async function getJson<T>(path: string): Promise<T> {
+  const response = await api(path);
+  expect(response.status).toBe(200);
+  return (await response.json()) as T;
+}
+
 interface Portfolio {
   id: string;
   name: string;
@@ -98,6 +104,47 @@ interface EvolutionPoint {
   positionsBaseValue: string;
   cashBaseValue: string;
   totalBaseValue: string;
+}
+
+interface DividendTotals {
+  grossAmount: string;
+  withholdingTax: string;
+  taxes: string;
+  deductions: string;
+  correctionAmount: string;
+  netAmount: string;
+  count: number;
+  correctedCount: number;
+}
+
+interface DividendGroup {
+  key: string;
+  label: string;
+  totals: DividendTotals;
+}
+
+interface DividendSummary {
+  baseCurrency: string;
+  totals: DividendTotals;
+  byYear: DividendGroup[];
+  byAsset: DividendGroup[];
+  byAccount: DividendGroup[];
+  entries: Array<{
+    id: string;
+    assetName: string | null;
+    accountName: string | null;
+    currency: string;
+    grossAmount: string;
+    baseGrossAmount: string;
+    baseWithholdingTax: string;
+    baseTaxes: string;
+    baseNetAmount: string;
+    correctionCount: number;
+    correctionAmount: string;
+    baseCorrectionAmount: string;
+    correctedNetAmount: string;
+    baseCorrectedNetAmount: string;
+  }>;
 }
 
 async function createPortfolio(name: string): Promise<Portfolio> {
@@ -283,6 +330,165 @@ describe('finance API', () => {
     const ledgerResponse = await api(`/api/portfolios/${portfolio.id}/ledger`);
     const ledger = (await ledgerResponse.json()) as Ledger;
     expect(ledger.cash[0]!.balance).toBe('80');
+
+    const summary = await getJson<DividendSummary>(`/api/portfolios/${portfolio.id}/dividends`);
+    expect(summary.totals).toMatchObject({
+      grossAmount: '100',
+      withholdingTax: '15',
+      taxes: '5',
+      deductions: '20',
+      netAmount: '80',
+      count: 1,
+      correctedCount: 0,
+    });
+  });
+
+  it('summarises dividends by year, asset and account using stored FX rates', async () => {
+    const portfolio = await createPortfolio('Dividend summary');
+    const euroAccount = await createAccount(portfolio.id, 'Broker EUR');
+    const dollarAccount = await createAccount(portfolio.id, 'Broker USD');
+    const euroAsset = await createAsset('Euro dividend payer');
+    const dollarAsset = await createAsset('USD dividend payer', {
+      quoteCurrency: 'USD',
+      ticker: 'DIVUSD',
+    });
+
+    await addTransaction(portfolio.id, euroAccount.id, {
+      type: 'DIVIDEND',
+      tradeDate: '2025-06-01',
+      currency: 'EUR',
+      assetId: euroAsset.id,
+      grossAmount: '100',
+      withholdingTax: '15',
+      taxes: '5',
+    });
+    await addTransaction(portfolio.id, dollarAccount.id, {
+      type: 'DIVIDEND',
+      tradeDate: '2026-03-01',
+      currency: 'USD',
+      fxRateToBase: '0.9',
+      assetId: dollarAsset.id,
+      grossAmount: '200',
+      withholdingTax: '30',
+      taxes: '10',
+    });
+    await addTransaction(portfolio.id, euroAccount.id, {
+      type: 'DIVIDEND',
+      tradeDate: '2026-04-01',
+      currency: 'EUR',
+      assetId: euroAsset.id,
+      grossAmount: '50',
+    });
+
+    const summary = await getJson<DividendSummary>(`/api/portfolios/${portfolio.id}/dividends`);
+
+    expect(summary.baseCurrency).toBe('EUR');
+    expect(summary.totals).toMatchObject({
+      grossAmount: '330',
+      withholdingTax: '42',
+      taxes: '14',
+      deductions: '56',
+      correctionAmount: '0',
+      netAmount: '274',
+      count: 3,
+      correctedCount: 0,
+    });
+    expect(summary.byYear.map((group) => group.key)).toEqual(['2026', '2025']);
+    expect(summary.byYear[0]!.totals).toMatchObject({
+      grossAmount: '230',
+      netAmount: '194',
+      count: 2,
+    });
+    expect(summary.byYear[1]!.totals).toMatchObject({
+      grossAmount: '100',
+      netAmount: '80',
+      count: 1,
+    });
+
+    const euroGroup = summary.byAsset.find((group) => group.key === euroAsset.id)!;
+    const dollarGroup = summary.byAsset.find((group) => group.key === dollarAsset.id)!;
+    expect(euroGroup.totals).toMatchObject({ grossAmount: '150', netAmount: '130' });
+    expect(dollarGroup.totals).toMatchObject({ grossAmount: '180', netAmount: '144' });
+
+    expect(summary.byAccount.find((group) => group.key === euroAccount.id)!.totals.netAmount).toBe(
+      '130',
+    );
+    expect(
+      summary.byAccount.find((group) => group.key === dollarAccount.id)!.totals.netAmount,
+    ).toBe('144');
+
+    expect(summary.entries).toHaveLength(3);
+    expect(summary.entries[0]).toMatchObject({
+      assetName: 'Euro dividend payer',
+      currency: 'EUR',
+      grossAmount: '50',
+      baseNetAmount: '50',
+    });
+    expect(summary.entries[1]).toMatchObject({
+      assetName: 'USD dividend payer',
+      currency: 'USD',
+      baseGrossAmount: '180',
+      baseWithholdingTax: '27',
+      baseTaxes: '9',
+      baseNetAmount: '144',
+    });
+  });
+
+  it('applies dividend corrections without double counting or rewriting history', async () => {
+    const portfolio = await createPortfolio('Dividend corrections');
+    const account = await createAccount(portfolio.id);
+    const asset = await createAsset('Corrected dividend payer');
+
+    const dividend = await addTransaction(portfolio.id, account.id, {
+      type: 'DIVIDEND',
+      tradeDate: '2026-05-01',
+      currency: 'EUR',
+      assetId: asset.id,
+      grossAmount: '100',
+      withholdingTax: '15',
+    });
+
+    const before = await getJson<DividendSummary>(`/api/portfolios/${portfolio.id}/dividends`);
+    expect(before.totals.netAmount).toBe('85');
+
+    const correction = await post<Transaction>(
+      `/api/portfolios/${portfolio.id}/transactions/${dividend.id}/corrections`,
+      { cashEffect: '-85', note: 'Dividend reversed by broker' },
+    );
+    expect(correction.type).toBe('ADJUSTMENT');
+    expect(correction.correctionOf).toBe(dividend.id);
+
+    const after = await getJson<DividendSummary>(`/api/portfolios/${portfolio.id}/dividends`);
+    expect(after.totals).toMatchObject({
+      grossAmount: '100',
+      withholdingTax: '15',
+      deductions: '15',
+      correctionAmount: '-85',
+      netAmount: '0',
+      count: 1,
+      correctedCount: 1,
+    });
+    expect(after.entries).toHaveLength(1);
+    expect(after.entries[0]).toMatchObject({
+      id: dividend.id,
+      correctionCount: 1,
+      correctionAmount: '-85',
+      baseCorrectionAmount: '-85',
+      correctedNetAmount: '0',
+      baseCorrectedNetAmount: '0',
+    });
+    expect(after.byAsset[0]!.totals).toMatchObject({
+      correctionAmount: '-85',
+      netAmount: '0',
+      count: 1,
+    });
+
+    const history = await getJson<Transaction[]>(`/api/portfolios/${portfolio.id}/transactions`);
+    expect(history.filter((entry) => entry.type === 'DIVIDEND')).toHaveLength(1);
+    expect(history).toHaveLength(2);
+
+    const ledger = await getJson<Ledger>(`/api/portfolios/${portfolio.id}/ledger`);
+    expect(ledger.cash[0]!.balance).toBe('0');
   });
 
   it('keeps multi-currency cash and FX conversions consistent', async () => {

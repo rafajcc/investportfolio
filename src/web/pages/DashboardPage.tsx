@@ -6,6 +6,7 @@ import {
   type AccountType,
   type Asset,
   type AssetValuation,
+  type DividendSummary,
   type FinancialAccount,
   type FxRate,
   type LedgerSnapshot,
@@ -61,6 +62,7 @@ function formatDate(value: string): string {
 interface TransactionFormState {
   type: LedgerTransactionType;
   tradeDate: string;
+  settlementDate: string;
   accountId: string;
   assetId: string;
   currency: string;
@@ -80,6 +82,7 @@ function blankTransaction(currency = 'EUR'): TransactionFormState {
   return {
     type: 'BUY',
     tradeDate: today(),
+    settlementDate: '',
     accountId: '',
     assetId: '',
     currency,
@@ -115,6 +118,7 @@ export function DashboardPage({
   const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
   const [valuations, setValuations] = useState<AssetValuation[]>([]);
   const [evolution, setEvolution] = useState<PortfolioEvolutionPoint[]>([]);
+  const [dividends, setDividends] = useState<DividendSummary | null>(null);
   const [fxRates, setFxRates] = useState<FxRate[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
@@ -221,22 +225,37 @@ export function DashboardPage({
   const loadPortfolioData = useCallback(
     async (portfolioId: string) => {
       setStatus('loading');
-      const [detailResult, ledgerResult, valuationResult, fxResult, evolutionResult] =
-        await Promise.all([
-          api.portfolio(portfolioId),
-          api.ledger(portfolioId),
-          api.valuations(portfolioId),
-          api.fxRates(portfolioId),
-          api.evolution(portfolioId),
-        ]);
+      const [
+        detailResult,
+        ledgerResult,
+        valuationResult,
+        fxResult,
+        evolutionResult,
+        dividendResult,
+      ] = await Promise.all([
+        api.portfolio(portfolioId),
+        api.ledger(portfolioId),
+        api.valuations(portfolioId),
+        api.fxRates(portfolioId),
+        api.evolution(portfolioId),
+        api.dividends(portfolioId),
+      ]);
 
       const detailData = await finish(detailResult);
       const ledgerData = await finish(ledgerResult);
       const valuationData = await finish(valuationResult);
       const fxData = await finish(fxResult);
       const evolutionData = await finish(evolutionResult);
+      const dividendData = await finish(dividendResult);
 
-      if (!detailData || !ledgerData || !valuationData || !fxData || !evolutionData) {
+      if (
+        !detailData ||
+        !ledgerData ||
+        !valuationData ||
+        !fxData ||
+        !evolutionData ||
+        !dividendData
+      ) {
         setStatus('error');
         return;
       }
@@ -246,6 +265,7 @@ export function DashboardPage({
       setValuations(valuationData);
       setFxRates(fxData);
       setEvolution(evolutionData);
+      setDividends(dividendData);
       setAccountForm((current) => ({
         ...current,
         currency: current.currency === 'EUR' ? detailData.portfolio.baseCurrency : current.currency,
@@ -301,6 +321,7 @@ export function DashboardPage({
       setTransactions([]);
       setValuations([]);
       setEvolution([]);
+      setDividends(null);
       setFxRates([]);
       setHistoryHasNext(false);
     }
@@ -470,6 +491,9 @@ export function DashboardPage({
       currency: txForm.currency,
     };
 
+    if (txForm.settlementDate.trim() !== '') {
+      payload.settlementDate = txForm.settlementDate.trim();
+    }
     if (txForm.fxRateToBase.trim() !== '') payload.fxRateToBase = txForm.fxRateToBase.trim();
     if (txForm.note.trim() !== '') payload.note = txForm.note.trim();
 
@@ -1491,6 +1515,174 @@ export function DashboardPage({
           </div>
         </section>
 
+        {dividends ? (
+          <section className="card card-wide section-gap" aria-labelledby="dividend-title">
+            <div className="card-heading">
+              <div>
+                <p className="eyebrow">Derived from the ledger</p>
+                <h2 id="dividend-title">Dividend income</h2>
+              </div>
+              <span className="status-pill">Cash basis</span>
+            </div>
+            <p className="muted small">
+              Dividends are recognised when received. Gross and withholding come from the recorded
+              components; net follows the actual cash effect, including append-only corrections.
+              There are no forecasts, accruals or invented exchange rates.
+            </p>
+
+            <div className="summary-grid">
+              <div>
+                <p className="muted tiny">Gross dividends</p>
+                <p className="stat-value">
+                  {displayMoney(dividends.totals.grossAmount, dividends.baseCurrency)}
+                </p>
+                <p className="muted tiny">
+                  {dividends.totals.count} dividend{dividends.totals.count === 1 ? '' : 's'}
+                </p>
+              </div>
+              <div>
+                <p className="muted tiny">Withholding, taxes &amp; fees</p>
+                <p className="stat-value">
+                  {displayMoney(dividends.totals.deductions, dividends.baseCurrency)}
+                </p>
+                <p className="muted tiny">
+                  Withholding{' '}
+                  {displayMoney(dividends.totals.withholdingTax, dividends.baseCurrency)} · taxes{' '}
+                  {displayMoney(dividends.totals.taxes, dividends.baseCurrency)}
+                </p>
+              </div>
+              <div>
+                <p className="muted tiny">Net dividends received</p>
+                <p className="stat-value">
+                  {displayMoney(dividends.totals.netAmount, dividends.baseCurrency)}
+                </p>
+                <p className="muted tiny">
+                  {dividends.totals.correctedCount > 0
+                    ? `${dividends.totals.correctedCount} corrected · ${displayMoney(
+                        dividends.totals.correctionAmount,
+                        dividends.baseCurrency,
+                      )} net delta`
+                    : 'No corrections recorded'}
+                </p>
+              </div>
+            </div>
+
+            <div className="summary-grid">
+              <div>
+                <p className="muted tiny">By year</p>
+                <ul className="compact-list">
+                  {dividends.byYear.map((group) => (
+                    <li key={group.key} className="static-row">
+                      <span>{group.label}</span>
+                      <span className="muted tiny">
+                        net {displayMoney(group.totals.netAmount, dividends.baseCurrency)}
+                      </span>
+                    </li>
+                  ))}
+                  {dividends.byYear.length === 0 ? (
+                    <li className="muted small">No dividends recorded.</li>
+                  ) : null}
+                </ul>
+              </div>
+              <div>
+                <p className="muted tiny">By asset</p>
+                <ul className="compact-list">
+                  {dividends.byAsset.map((group) => (
+                    <li key={group.key} className="static-row">
+                      <span>{group.label}</span>
+                      <span className="muted tiny">
+                        net {displayMoney(group.totals.netAmount, dividends.baseCurrency)}
+                      </span>
+                    </li>
+                  ))}
+                  {dividends.byAsset.length === 0 ? (
+                    <li className="muted small">No dividends recorded.</li>
+                  ) : null}
+                </ul>
+              </div>
+              <div>
+                <p className="muted tiny">By account</p>
+                <ul className="compact-list">
+                  {dividends.byAccount.map((group) => (
+                    <li key={group.key} className="static-row">
+                      <span>{group.label}</span>
+                      <span className="muted tiny">
+                        net {displayMoney(group.totals.netAmount, dividends.baseCurrency)}
+                      </span>
+                    </li>
+                  ))}
+                  {dividends.byAccount.length === 0 ? (
+                    <li className="muted small">No dividends recorded.</li>
+                  ) : null}
+                </ul>
+              </div>
+            </div>
+
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Payment date</th>
+                    <th>Asset</th>
+                    <th>Account</th>
+                    <th className="numeric">Gross</th>
+                    <th className="numeric">Withholding</th>
+                    <th className="numeric">Taxes</th>
+                    <th className="numeric">Net</th>
+                    <th className="numeric">Net ({dividends.baseCurrency})</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dividends.entries.map((entry) => (
+                    <tr key={entry.id}>
+                      <td>
+                        {formatDate(entry.tradeDate)}
+                        {entry.settlementDate ? (
+                          <span className="muted tiny">
+                            {' '}
+                            · settles {formatDate(entry.settlementDate)}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>{entry.assetName ?? '—'}</td>
+                      <td>{entry.accountName ?? '—'}</td>
+                      <td className="numeric" title={entry.grossAmount}>
+                        {displayMoney(entry.grossAmount, entry.currency)}
+                      </td>
+                      <td className="numeric" title={entry.withholdingTax}>
+                        {displayMoney(entry.withholdingTax, entry.currency)}
+                      </td>
+                      <td className="numeric" title={entry.taxes}>
+                        {displayMoney(entry.taxes, entry.currency)}
+                      </td>
+                      <td className="numeric" title={entry.correctedNetAmount}>
+                        {displayMoney(entry.correctedNetAmount, entry.currency)}
+                        {entry.correctionCount > 0 ? (
+                          <span className="muted tiny">
+                            <br />
+                            corrected {displayMoney(entry.correctionAmount, entry.currency)}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="numeric" title={entry.baseCorrectedNetAmount}>
+                        {displayMoney(entry.baseCorrectedNetAmount, dividends.baseCurrency)}
+                      </td>
+                    </tr>
+                  ))}
+                  {dividends.entries.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="muted small">
+                        No dividends recorded. Append a DIVIDEND transaction to start tracking
+                        dividend income.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ) : null}
+
         <section className="card card-wide section-gap" aria-labelledby="transaction-title">
           <div className="card-heading">
             <div>
@@ -1527,7 +1719,7 @@ export function DashboardPage({
               </select>
             </label>
             <label>
-              Trade date
+              {txForm.type === 'DIVIDEND' ? 'Payment date (cash basis)' : 'Trade date'}
               <input
                 type="date"
                 value={txForm.tradeDate}
@@ -1535,6 +1727,16 @@ export function DashboardPage({
                   setTxForm((current) => ({ ...current, tradeDate: event.target.value }))
                 }
                 required
+              />
+            </label>
+            <label>
+              Settlement date (optional)
+              <input
+                type="date"
+                value={txForm.settlementDate}
+                onChange={(event) =>
+                  setTxForm((current) => ({ ...current, settlementDate: event.target.value }))
+                }
               />
             </label>
             <label>
