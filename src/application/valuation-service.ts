@@ -13,14 +13,16 @@ import {
   updateValuation,
 } from '../infrastructure/db/repositories/finance-repository';
 import type { NewAuditLogRow } from '../infrastructure/db/schema';
-import type { AssetValuation } from '../shared/finance-contracts';
+import type { AssetValuation, ValuationKind } from '../shared/finance-contracts';
 import { requireOwnedPortfolio } from './access';
 import { toValuation } from './mappers';
 
 export interface UpsertValuationInput {
   assetId: string;
   valuationDate: string;
-  unitPrice: string;
+  valuationKind?: ValuationKind;
+  unitPrice?: string | null;
+  totalValue?: string | null;
   currency?: string;
   fxRateToBase?: string | null;
   note?: string | null;
@@ -35,6 +37,10 @@ function optionalText(value: string | null | undefined): string | null {
  * Manual valuation entry. Phase 1 has no price provider, so this is the only
  * source of unrealized results; the stored FX rate preserves the historical
  * base-currency value. Re-entering the same asset/date updates the assertion.
+ *
+ * Phase 2.2: supports unit price (quantity × price) and total value (asset-level
+ * assertion for non-listed assets). Total valuations are never allocated across
+ * accounts; they apply only to consolidated positions.
  */
 export async function upsertValuation(
   db: Database,
@@ -58,13 +64,31 @@ export async function upsertValuation(
     throw new DomainError('CURRENCY_MISMATCH', 'A valuation must use the asset quote currency.');
   }
 
-  const unitPrice = normaliseInputDecimal(
-    input.unitPrice,
-    SCALES.unitPrice,
-    'valuation unit price',
-  );
-  if (!parseDecimal(unitPrice).isPositive()) {
-    throw new DomainError('VALIDATION_ERROR', 'Valuation unit price must be positive.');
+  const valuationKind: ValuationKind = input.valuationKind ?? (input.totalValue ? 'total' : 'unit');
+  let unitPrice: string | null = null;
+  let totalValue: string | null = null;
+  if (valuationKind === 'unit') {
+    if (input.unitPrice === undefined || input.unitPrice === null || input.unitPrice === '') {
+      throw new DomainError('VALIDATION_ERROR', 'Valuation unit price is required.');
+    }
+    unitPrice = normaliseInputDecimal(input.unitPrice, SCALES.unitPrice, 'valuation unit price');
+    if (!parseDecimal(unitPrice).isPositive()) {
+      throw new DomainError('VALIDATION_ERROR', 'Valuation unit price must be positive.');
+    }
+    if (input.totalValue !== undefined && input.totalValue !== null && input.totalValue !== '') {
+      throw new DomainError('VALIDATION_ERROR', 'Total value is not allowed for a unit valuation.');
+    }
+  } else {
+    if (input.totalValue === undefined || input.totalValue === null || input.totalValue === '') {
+      throw new DomainError('VALIDATION_ERROR', 'Total value is required for a total valuation.');
+    }
+    totalValue = normaliseInputDecimal(input.totalValue, SCALES.money, 'valuation total value');
+    if (!parseDecimal(totalValue).isPositive()) {
+      throw new DomainError('VALIDATION_ERROR', 'Valuation total value must be positive.');
+    }
+    if (input.unitPrice !== undefined && input.unitPrice !== null && input.unitPrice !== '') {
+      throw new DomainError('VALIDATION_ERROR', 'Unit price is not allowed for a total valuation.');
+    }
   }
 
   const fxText = optionalText(input.fxRateToBase);
@@ -101,7 +125,7 @@ export async function upsertValuation(
     action: existing ? 'valuation.update' : 'valuation.create',
     entityType: 'asset_valuation',
     entityId: rowId,
-    metadata: JSON.stringify({ portfolioId, assetId: asset.id }),
+    metadata: JSON.stringify({ portfolioId, assetId: asset.id, valuationKind }),
     createdAt: nowIso,
   };
 
@@ -110,7 +134,9 @@ export async function upsertValuation(
         db,
         existing.id,
         {
+          valuationKind,
           unitPrice,
+          totalValue,
           currency,
           fxRateToBase,
           note: optionalText(input.note),
@@ -125,7 +151,9 @@ export async function upsertValuation(
           portfolioId,
           assetId: asset.id,
           valuationDate,
+          valuationKind,
           unitPrice,
+          totalValue,
           currency,
           fxRateToBase,
           note: optionalText(input.note),

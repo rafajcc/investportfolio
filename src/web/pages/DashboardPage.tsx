@@ -7,11 +7,13 @@ import {
   type Asset,
   type AssetValuation,
   type FinancialAccount,
+  type FxRate,
   type LedgerSnapshot,
   type LedgerTransaction,
   type LedgerTransactionType,
   type Portfolio,
   type PortfolioDetail,
+  type PortfolioEvolutionPoint,
 } from '../../shared/finance-contracts';
 import { api, type ApiResult } from '../api/client';
 import { displayMoney } from '../format';
@@ -112,6 +114,8 @@ export function DashboardPage({
   const [ledger, setLedger] = useState<LedgerSnapshot | null>(null);
   const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
   const [valuations, setValuations] = useState<AssetValuation[]>([]);
+  const [evolution, setEvolution] = useState<PortfolioEvolutionPoint[]>([]);
+  const [fxRates, setFxRates] = useState<FxRate[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -153,8 +157,17 @@ export function DashboardPage({
   const [valuationForm, setValuationForm] = useState({
     assetId: '',
     valuationDate: today(),
+    valuationKind: 'unit' as 'unit' | 'total',
     unitPrice: '',
+    totalValue: '',
     fxRateToBase: '',
+    note: '',
+  });
+  const [fxForm, setFxForm] = useState({
+    fromCurrency: '',
+    toCurrency: '',
+    rate: '',
+    rateDate: today(),
     note: '',
   });
 
@@ -208,17 +221,22 @@ export function DashboardPage({
   const loadPortfolioData = useCallback(
     async (portfolioId: string) => {
       setStatus('loading');
-      const [detailResult, ledgerResult, valuationResult] = await Promise.all([
-        api.portfolio(portfolioId),
-        api.ledger(portfolioId),
-        api.valuations(portfolioId),
-      ]);
+      const [detailResult, ledgerResult, valuationResult, fxResult, evolutionResult] =
+        await Promise.all([
+          api.portfolio(portfolioId),
+          api.ledger(portfolioId),
+          api.valuations(portfolioId),
+          api.fxRates(portfolioId),
+          api.evolution(portfolioId),
+        ]);
 
       const detailData = await finish(detailResult);
       const ledgerData = await finish(ledgerResult);
       const valuationData = await finish(valuationResult);
+      const fxData = await finish(fxResult);
+      const evolutionData = await finish(evolutionResult);
 
-      if (!detailData || !ledgerData || !valuationData) {
+      if (!detailData || !ledgerData || !valuationData || !fxData || !evolutionData) {
         setStatus('error');
         return;
       }
@@ -226,6 +244,8 @@ export function DashboardPage({
       setDetail(detailData);
       setLedger(ledgerData);
       setValuations(valuationData);
+      setFxRates(fxData);
+      setEvolution(evolutionData);
       setAccountForm((current) => ({
         ...current,
         currency: current.currency === 'EUR' ? detailData.portfolio.baseCurrency : current.currency,
@@ -280,6 +300,8 @@ export function DashboardPage({
       setLedger(null);
       setTransactions([]);
       setValuations([]);
+      setEvolution([]);
+      setFxRates([]);
       setHistoryHasNext(false);
     }
   }, [selectedId, loadPortfolioData]);
@@ -517,16 +539,23 @@ export function DashboardPage({
     const payload: {
       assetId: string;
       valuationDate: string;
-      unitPrice: string;
+      valuationKind: 'unit' | 'total';
+      unitPrice?: string;
+      totalValue?: string;
       currency?: string;
       fxRateToBase?: string;
       note?: string;
     } = {
       assetId: valuationForm.assetId,
       valuationDate: valuationForm.valuationDate,
-      unitPrice: valuationForm.unitPrice,
+      valuationKind: valuationForm.valuationKind,
       currency: asset?.quoteCurrency ?? baseCurrency,
     };
+    if (valuationForm.valuationKind === 'unit') {
+      payload.unitPrice = valuationForm.unitPrice;
+    } else {
+      payload.totalValue = valuationForm.totalValue;
+    }
     if (valuationForm.fxRateToBase.trim() !== '') {
       payload.fxRateToBase = valuationForm.fxRateToBase.trim();
     }
@@ -540,10 +569,36 @@ export function DashboardPage({
       'Manual valuation saved.',
     );
     if (data) {
-      setValuationForm((current) => ({ ...current, unitPrice: '', note: '' }));
+      setValuationForm((current) => ({
+        ...current,
+        unitPrice: '',
+        totalValue: '',
+        note: '',
+      }));
       await loadPortfolioData(selectedId);
     }
     setBusy(false);
+  };
+
+  const handleFxRate = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedId) {
+      return;
+    }
+    const data = await finish(
+      await api.upsertFxRate(selectedId, {
+        fromCurrency: fxForm.fromCurrency,
+        toCurrency: fxForm.toCurrency,
+        rate: fxForm.rate,
+        rateDate: fxForm.rateDate,
+        note: nonEmpty(fxForm.note),
+      }),
+      'Manual FX rate saved.',
+    );
+    if (data) {
+      setFxForm((current) => ({ ...current, rate: '', note: '' }));
+      await loadPortfolioData(selectedId);
+    }
   };
 
   const positions = useMemo(() => {
@@ -554,6 +609,42 @@ export function DashboardPage({
   }, [ledger, positionScope]);
 
   const heldPositions = positions.filter((position) => position.quantity !== '0');
+
+  const exposure = useMemo(() => {
+    const assetById = new Map(assets.map((asset) => [asset.id, asset]));
+    const byClass = new Map<string, number>();
+    const byCurrency = new Map<string, number>();
+    const byAccount = new Map<string, number>();
+    for (const position of heldPositions) {
+      const asset = assetById.get(position.assetId);
+      const assetClass = asset?.assetType ?? 'other';
+      byClass.set(assetClass, (byClass.get(assetClass) ?? 0) + 1);
+      byCurrency.set(position.currency, (byCurrency.get(position.currency) ?? 0) + 1);
+      const account = position.accountName ?? 'Consolidated';
+      byAccount.set(account, (byAccount.get(account) ?? 0) + 1);
+    }
+    return {
+      byClass: [...byClass.entries()].sort((left, right) => left[0].localeCompare(right[0])),
+      byCurrency: [...byCurrency.entries()].sort((left, right) => left[0].localeCompare(right[0])),
+      byAccount: [...byAccount.entries()].sort((left, right) => left[0].localeCompare(right[0])),
+    };
+  }, [assets, heldPositions]);
+
+  const staleValuationCutoff = useMemo(() => {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 90);
+    return cutoff.toISOString().slice(0, 10);
+  }, []);
+
+  const valuationCurrency =
+    assets.find((asset) => asset.id === valuationForm.assetId)?.quoteCurrency ?? baseCurrency;
+  const transactionRates = fxRates.filter(
+    (rate) => rate.fromCurrency === txForm.currency && rate.toCurrency === baseCurrency,
+  );
+  const valuationRates = fxRates.filter(
+    (rate) => rate.fromCurrency === valuationCurrency && rate.toCurrency === baseCurrency,
+  );
+
   const needsAsset = txForm.type === 'BUY' || txForm.type === 'SELL' || txForm.type === 'DIVIDEND';
   const needsQuantity = txForm.type === 'BUY' || txForm.type === 'SELL';
   const needsGross =
@@ -1048,9 +1139,15 @@ export function DashboardPage({
                 <li key={valuation.id} className="static-row">
                   <span>
                     {valuation.assetName ?? valuation.assetId} ·{' '}
-                    {displayMoney(valuation.unitPrice, valuation.currency)}
+                    {valuation.valuationKind === 'total'
+                      ? displayMoney(valuation.totalValue, valuation.currency)
+                      : displayMoney(valuation.unitPrice, valuation.currency)}
                   </span>
-                  <span className="muted tiny">{formatDate(valuation.valuationDate)}</span>
+                  <span className="muted tiny">
+                    {valuation.valuationKind === 'total' ? 'total' : 'unit'} ·{' '}
+                    {formatDate(valuation.valuationDate)}
+                    {valuation.valuationDate < staleValuationCutoff ? ' · outdated' : ''}
+                  </span>
                 </li>
               ))}
               {valuations.length === 0 ? (
@@ -1093,6 +1190,23 @@ export function DashboardPage({
                   />
                 </label>
                 <label>
+                  Kind
+                  <select
+                    value={valuationForm.valuationKind}
+                    onChange={(event) =>
+                      setValuationForm((current) => ({
+                        ...current,
+                        valuationKind: event.target.value === 'total' ? 'total' : 'unit',
+                      }))
+                    }
+                  >
+                    <option value="unit">Unit price</option>
+                    <option value="total">Total value</option>
+                  </select>
+                </label>
+              </div>
+              {valuationForm.valuationKind === 'unit' ? (
+                <label>
                   Unit price
                   <input
                     inputMode="decimal"
@@ -1106,7 +1220,22 @@ export function DashboardPage({
                     required
                   />
                 </label>
-              </div>
+              ) : (
+                <label>
+                  Total value
+                  <input
+                    inputMode="decimal"
+                    value={valuationForm.totalValue}
+                    onChange={(event) =>
+                      setValuationForm((current) => ({
+                        ...current,
+                        totalValue: event.target.value,
+                      }))
+                    }
+                    required
+                  />
+                </label>
+              )}
               <label>
                 FX rate to {baseCurrency} (only when the asset is not in {baseCurrency})
                 <input
@@ -1120,6 +1249,31 @@ export function DashboardPage({
                   }
                 />
               </label>
+              {valuationRates.length > 0 ? (
+                <label>
+                  Use a saved FX rate
+                  <select
+                    value=""
+                    onChange={(event) => {
+                      const rate = valuationRates.find((entry) => entry.id === event.target.value);
+                      if (rate) {
+                        setValuationForm((current) => ({
+                          ...current,
+                          fxRateToBase: rate.rate,
+                        }));
+                      }
+                    }}
+                  >
+                    <option value="">Select a saved rate.</option>
+                    {valuationRates.map((rate) => (
+                      <option key={rate.id} value={rate.id}>
+                        {rate.fromCurrency}/{rate.toCurrency} {rate.rate} (
+                        {formatDate(rate.rateDate)})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <label>
                 Note
                 <input
@@ -1139,6 +1293,203 @@ export function DashboardPage({
             </form>
           </section>
         </div>
+
+        <section className="card card-wide section-gap" aria-labelledby="fx-title">
+          <div className="card-heading">
+            <div>
+              <p className="eyebrow">Manual input</p>
+              <h2 id="fx-title">FX rates</h2>
+            </div>
+          </div>
+          <p className="muted small">
+            Reusable manual rates for future entries. Saving a new rate never rewrites the FX rate
+            already stored on a transaction or valuation.
+          </p>
+          <ul className="compact-list scroll-list">
+            {fxRates.slice(0, 8).map((rate) => (
+              <li key={rate.id} className="static-row">
+                <span>
+                  {rate.fromCurrency}/{rate.toCurrency} · {rate.rate}
+                </span>
+                <span className="muted tiny">{formatDate(rate.rateDate)}</span>
+              </li>
+            ))}
+            {fxRates.length === 0 ? <li className="muted small">No FX rates recorded.</li> : null}
+          </ul>
+          <form className="stack-form" onSubmit={(event) => void handleFxRate(event)}>
+            <div className="field-row">
+              <label>
+                From
+                <input
+                  value={fxForm.fromCurrency}
+                  maxLength={3}
+                  onChange={(event) =>
+                    setFxForm((current) => ({
+                      ...current,
+                      fromCurrency: event.target.value.toUpperCase(),
+                    }))
+                  }
+                  required
+                />
+              </label>
+              <label>
+                To
+                <input
+                  value={fxForm.toCurrency}
+                  maxLength={3}
+                  onChange={(event) =>
+                    setFxForm((current) => ({
+                      ...current,
+                      toCurrency: event.target.value.toUpperCase(),
+                    }))
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Rate
+                <input
+                  inputMode="decimal"
+                  value={fxForm.rate}
+                  onChange={(event) =>
+                    setFxForm((current) => ({ ...current, rate: event.target.value }))
+                  }
+                  required
+                />
+              </label>
+            </div>
+            <div className="field-row">
+              <label>
+                Date
+                <input
+                  type="date"
+                  value={fxForm.rateDate}
+                  onChange={(event) =>
+                    setFxForm((current) => ({ ...current, rateDate: event.target.value }))
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Note
+                <input
+                  value={fxForm.note}
+                  onChange={(event) =>
+                    setFxForm((current) => ({ ...current, note: event.target.value }))
+                  }
+                />
+              </label>
+            </div>
+            <button type="submit" className="button secondary" disabled={busy || !selectedId}>
+              Save FX rate
+            </button>
+          </form>
+        </section>
+
+        <section className="card card-wide section-gap" aria-labelledby="evolution-title">
+          <div className="card-heading">
+            <div>
+              <p className="eyebrow">Derived projection</p>
+              <h2 id="evolution-title">Valuation evolution</h2>
+            </div>
+          </div>
+          <p className="muted small">
+            Computed at valuation dates from the append-only ledger. Unpriced positions are counted
+            but never assigned an invented market value.
+          </p>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th className="numeric">Positions</th>
+                  <th className="numeric">Cash</th>
+                  <th className="numeric">Total ({baseCurrency})</th>
+                  <th className="numeric">Priced / unpriced</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evolution.map((point) => (
+                  <tr key={point.date}>
+                    <td>{formatDate(point.date)}</td>
+                    <td className="numeric">
+                      {displayMoney(point.positionsBaseValue, baseCurrency)}
+                    </td>
+                    <td className="numeric">{displayMoney(point.cashBaseValue, baseCurrency)}</td>
+                    <td className="numeric">{displayMoney(point.totalBaseValue, baseCurrency)}</td>
+                    <td className="numeric">
+                      {point.pricedPositions} / {point.unpricedPositions}
+                    </td>
+                  </tr>
+                ))}
+                {evolution.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="muted small">
+                      No valuation dates yet.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="card card-wide section-gap" aria-labelledby="exposure-title">
+          <div className="card-heading">
+            <div>
+              <p className="eyebrow">Derived projection</p>
+              <h2 id="exposure-title">Exposure breakdown</h2>
+            </div>
+          </div>
+          <p className="muted small">
+            Counts of held positions by asset class, currency and account. No monetary total is
+            mixed across currencies.
+          </p>
+          <div className="summary-grid">
+            <div>
+              <p className="muted tiny">By asset class</p>
+              <ul className="compact-list">
+                {exposure.byClass.map(([label, count]) => (
+                  <li key={label} className="static-row">
+                    <span>{label}</span>
+                    <span className="muted tiny">{count}</span>
+                  </li>
+                ))}
+                {exposure.byClass.length === 0 ? (
+                  <li className="muted small">No positions.</li>
+                ) : null}
+              </ul>
+            </div>
+            <div>
+              <p className="muted tiny">By currency</p>
+              <ul className="compact-list">
+                {exposure.byCurrency.map(([label, count]) => (
+                  <li key={label} className="static-row">
+                    <span>{label}</span>
+                    <span className="muted tiny">{count}</span>
+                  </li>
+                ))}
+                {exposure.byCurrency.length === 0 ? (
+                  <li className="muted small">No positions.</li>
+                ) : null}
+              </ul>
+            </div>
+            <div>
+              <p className="muted tiny">By account</p>
+              <ul className="compact-list">
+                {exposure.byAccount.map(([label, count]) => (
+                  <li key={label} className="static-row">
+                    <span>{label}</span>
+                    <span className="muted tiny">{count}</span>
+                  </li>
+                ))}
+                {exposure.byAccount.length === 0 ? (
+                  <li className="muted small">No positions.</li>
+                ) : null}
+              </ul>
+            </div>
+          </div>
+        </section>
 
         <section className="card card-wide section-gap" aria-labelledby="transaction-title">
           <div className="card-heading">
@@ -1296,6 +1647,29 @@ export function DashboardPage({
                 placeholder={txForm.currency === baseCurrency ? '1 (not required)' : 'Required'}
               />
             </label>
+
+            {transactionRates.length > 0 ? (
+              <label>
+                Use a saved FX rate
+                <select
+                  value=""
+                  onChange={(event) => {
+                    const rate = transactionRates.find((entry) => entry.id === event.target.value);
+                    if (rate) {
+                      setTxForm((current) => ({ ...current, fxRateToBase: rate.rate }));
+                    }
+                  }}
+                >
+                  <option value="">Select a saved rate.</option>
+                  {transactionRates.map((rate) => (
+                    <option key={rate.id} value={rate.id}>
+                      {rate.fromCurrency}/{rate.toCurrency} {rate.rate} ({formatDate(rate.rateDate)}
+                      )
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
 
             {txForm.type === 'DIVIDEND' ? (
               <>

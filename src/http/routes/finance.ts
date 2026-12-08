@@ -10,11 +10,13 @@ import {
   createAssetSchema,
   createPortfolioSchema,
   createTransactionSchema,
+  fxRateQuerySchema,
   ledgerQuerySchema,
   transactionQuerySchema,
   updateAccountSchema,
   updateAssetSchema,
   updatePortfolioSchema,
+  upsertFxRateSchema,
   upsertValuationSchema,
 } from '../dto/finance';
 import {
@@ -30,9 +32,11 @@ import {
   correctTransaction,
   createTransaction,
   getLedgerSnapshot,
+  getPortfolioEvolution,
   getTransactions,
 } from '../../application/transaction-service';
 import { getValuations, upsertValuation } from '../../application/valuation-service';
+import { getFxRates, upsertFxRate } from '../../application/fx-rate-service';
 import type { PortfolioDetail } from '../../shared/finance-contracts';
 
 export const financeRoutes = new Hono<AppEnv>();
@@ -131,6 +135,12 @@ financeRoutes.get('/portfolios/:portfolioId/transactions', async (c) => {
   return c.json(await getTransactions(db, c.get('user').id, portfolioId, filters));
 });
 
+financeRoutes.get('/portfolios/:portfolioId/evolution', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  return c.json(await getPortfolioEvolution(db, c.get('user').id, portfolioId));
+});
+
 financeRoutes.post('/portfolios/:portfolioId/transactions', async (c) => {
   const db = createDb(c.env.DB);
   const portfolioId = requireParam(c, 'portfolioId');
@@ -182,6 +192,23 @@ financeRoutes.post('/portfolios/:portfolioId/valuations', async (c) => {
   const input = await parseBody(c, upsertValuationSchema);
   return c.json(
     await upsertValuation(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
+    201,
+  );
+});
+
+financeRoutes.get('/portfolios/:portfolioId/fx-rates', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const filters = parseQuery(c, fxRateQuerySchema);
+  return c.json(await getFxRates(db, c.get('user').id, portfolioId, filters));
+});
+
+financeRoutes.post('/portfolios/:portfolioId/fx-rates', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const input = await parseBody(c, upsertFxRateSchema);
+  return c.json(
+    await upsertFxRate(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
     201,
   );
 });

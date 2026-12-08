@@ -97,7 +97,9 @@ export interface CashBucket {
 }
 
 export interface PositionValuation {
-  readonly unitPrice: string;
+  readonly kind: 'unit' | 'total';
+  readonly unitPrice: string | null;
+  readonly totalValue: string | null;
   readonly currency: string;
   readonly fxRateToBase: string;
   readonly asOf: string;

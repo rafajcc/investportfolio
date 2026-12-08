@@ -44,21 +44,41 @@ function toPosition(
 
   let unrealizedResult: string | null = null;
   let baseUnrealizedResult: string | null = null;
+  let appliedValuation: PositionValuation | null = null;
 
-  if (valuation) {
+  const valuationApplies =
+    valuation !== undefined &&
+    quantity.isPositive() &&
+    (valuation.kind === 'unit' || accumulator.accountId === null);
+
+  if (valuationApplies && valuation) {
     if (valuation.currency !== accumulator.currency) {
       throw new DomainError(
         'CURRENCY_MISMATCH',
         'A valuation currency must match the position currency.',
       );
     }
-    const marketValue = quantity.times(parseDecimal(valuation.unitPrice));
+    let marketValue: Decimal;
+    if (valuation.kind === 'unit') {
+      if (!valuation.unitPrice) {
+        throw new DomainError('VALIDATION_ERROR', 'A unit valuation requires a unit price.');
+      }
+      marketValue = quantity.times(parseDecimal(valuation.unitPrice));
+    } else {
+      if (!valuation.totalValue) {
+        throw new DomainError('VALIDATION_ERROR', 'A total valuation requires a total value.');
+      }
+      // A total value is an asset-level assertion; it is never allocated across
+      // accounts, so it only applies to consolidated positions.
+      marketValue = parseDecimal(valuation.totalValue);
+    }
     const baseMarketValue = marketValue.times(parseDecimal(valuation.fxRateToBase));
     unrealizedResult = normaliseDecimal(marketValue.minus(accumulator.remainingCost), SCALES.money);
     baseUnrealizedResult = normaliseDecimal(
       baseMarketValue.minus(accumulator.baseRemainingCost),
       SCALES.money,
     );
+    appliedValuation = valuation;
   }
 
   return {
@@ -77,7 +97,7 @@ function toPosition(
     baseRealizedResult: normaliseDecimal(accumulator.baseRealizedResult, SCALES.money),
     unrealizedResult,
     baseUnrealizedResult,
-    valuation: valuation ?? null,
+    valuation: appliedValuation,
   };
 }
 

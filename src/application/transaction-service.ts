@@ -4,7 +4,13 @@ import { newId } from '../domain/ids';
 import type { LedgerTransaction, TransactionType } from '../domain/ledger/types';
 import { replayLedger } from '../domain/ledger/replay';
 import { prepareTransaction, type TransactionInput } from '../domain/ledger/transaction';
-import { parseScaledDecimal, SCALES, type Decimal } from '../domain/money/decimal';
+import {
+  normaliseDecimal,
+  parseDecimal,
+  parseScaledDecimal,
+  SCALES,
+  type Decimal,
+} from '../domain/money/decimal';
 import type { Database } from '../infrastructure/db/client';
 import {
   getAsset,
@@ -22,7 +28,7 @@ import {
   type TransactionFilters,
 } from '../infrastructure/db/repositories/finance-repository';
 import type { AssetRow, NewAuditLogRow, TransactionRow } from '../infrastructure/db/schema';
-import type { LedgerSnapshot } from '../shared/finance-contracts';
+import type { LedgerSnapshot, PortfolioEvolutionPoint } from '../shared/finance-contracts';
 import { requireOwnedPortfolio, requirePortfolioAccount } from './access';
 import { latestValuationsByAsset, mapLedgerSnapshot, toTransaction } from './mappers';
 
@@ -527,4 +533,59 @@ export async function getLedgerSnapshot(
 
   const result = replayLedger(rows.map(rowToDomain), { valuations });
   return mapLedgerSnapshot(result, assets, accounts);
+}
+
+const MAX_EVOLUTION_POINTS = 24;
+
+/**
+ * Evolution is computed at valuation dates, never at arbitrary sample points:
+ * those dates are the moments where a user asserted a value. Positions without
+ * a valuation remain unpriced and are not assigned an invented market value.
+ * This is a read-only projection; nothing is persisted.
+ */
+export async function getPortfolioEvolution(
+  db: Database,
+  userId: string,
+  portfolioId: string,
+): Promise<PortfolioEvolutionPoint[]> {
+  await requireOwnedPortfolio(db, portfolioId, userId);
+  const allValuations = await listValuations(db, portfolioId);
+  const dates = [...new Set(allValuations.map((row) => row.valuationDate))]
+    .sort()
+    .slice(-MAX_EVOLUTION_POINTS);
+  const points: PortfolioEvolutionPoint[] = [];
+
+  for (const date of dates) {
+    const rows = await listTransactionsForReplay(db, portfolioId, date);
+    const valuations = latestValuationsByAsset(await listValuations(db, portfolioId, date));
+    const result = replayLedger(rows.map(rowToDomain), { valuations });
+    let positionsBaseValue = parseDecimal('0');
+    let pricedPositions = 0;
+    let unpricedPositions = 0;
+    for (const position of result.positions) {
+      if (position.quantity === '0') continue;
+      if (position.valuation && position.baseUnrealizedResult !== null) {
+        positionsBaseValue = positionsBaseValue.plus(
+          parseDecimal(position.baseRemainingFifoCost).plus(position.baseUnrealizedResult),
+        );
+        pricedPositions += 1;
+      } else {
+        unpricedPositions += 1;
+      }
+    }
+    const cashBaseValue = result.cash.reduce(
+      (total, bucket) => total.plus(bucket.baseCostBasis),
+      parseDecimal('0'),
+    );
+    points.push({
+      date,
+      pricedPositions,
+      unpricedPositions,
+      positionsBaseValue: normaliseDecimal(positionsBaseValue, SCALES.money),
+      cashBaseValue: normaliseDecimal(cashBaseValue, SCALES.money),
+      totalBaseValue: normaliseDecimal(positionsBaseValue.plus(cashBaseValue), SCALES.money),
+    });
+  }
+
+  return points;
 }

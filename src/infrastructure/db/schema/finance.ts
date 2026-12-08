@@ -194,7 +194,16 @@ export const assetValuations = sqliteTable(
       .notNull()
       .references(() => assets.id, { onDelete: 'cascade' }),
     valuationDate: text('valuation_date').notNull(),
-    unitPrice: text('unit_price').notNull(),
+    /**
+     * `unit` means quantity × unit price; `total` means the user asserted the
+     * value of the whole position. Total values are asset-level assertions and
+     * are never allocated across accounts.
+     */
+    valuationKind: text('valuation_kind', { enum: ['unit', 'total'] })
+      .notNull()
+      .default('unit'),
+    unitPrice: text('unit_price'),
+    totalValue: text('total_value'),
     currency: text('currency').notNull(),
     fxRateToBase: text('fx_rate_to_base').notNull().default('1'),
     note: text('note'),
@@ -208,6 +217,53 @@ export const assetValuations = sqliteTable(
       table.valuationDate,
     ),
     index('idx_valuations_portfolio_date').on(table.portfolioId, table.valuationDate),
+    check('asset_valuations_kind_check', sql`${table.valuationKind} in ('unit', 'total')`),
+    check(
+      'asset_valuations_value_check',
+      sql`(
+        (${table.valuationKind} = 'unit' AND ${table.unitPrice} IS NOT NULL AND ${table.totalValue} IS NULL)
+        OR (${table.valuationKind} = 'total' AND ${table.totalValue} IS NOT NULL AND ${table.unitPrice} IS NULL)
+      )`,
+    ),
+  ],
+);
+
+/**
+ * User-asserted manual FX rates. They are portfolio-scoped and never fetched
+ * from a paid provider. Historical valuations keep the rate they were recorded
+ * with; editing a rate here only affects future entries that reuse it.
+ */
+export const fxRates = sqliteTable(
+  'fx_rates',
+  {
+    id: text('id').primaryKey(),
+    portfolioId: text('portfolio_id')
+      .notNull()
+      .references(() => portfolios.id, { onDelete: 'cascade' }),
+    fromCurrency: text('from_currency').notNull(),
+    toCurrency: text('to_currency').notNull(),
+    rate: text('rate').notNull(),
+    rateDate: text('rate_date').notNull(),
+    source: text('source').notNull().default('manual'),
+    note: text('note'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('fx_rates_unique').on(
+      table.portfolioId,
+      table.fromCurrency,
+      table.toCurrency,
+      table.rateDate,
+    ),
+    index('idx_fx_rates_portfolio_pair').on(
+      table.portfolioId,
+      table.fromCurrency,
+      table.toCurrency,
+      table.rateDate,
+    ),
+    check('fx_rates_currency_check', sql`${table.fromCurrency} <> ${table.toCurrency}`),
+    check('fx_rates_source_check', sql`${table.source} = 'manual'`),
   ],
 );
 
@@ -239,5 +295,7 @@ export type TransactionRow = typeof transactions.$inferSelect;
 export type NewTransactionRow = typeof transactions.$inferInsert;
 export type AssetValuationRow = typeof assetValuations.$inferSelect;
 export type NewAssetValuationRow = typeof assetValuations.$inferInsert;
+export type FxRateRow = typeof fxRates.$inferSelect;
+export type NewFxRateRow = typeof fxRates.$inferInsert;
 export type AuditLogRow = typeof auditLog.$inferSelect;
 export type NewAuditLogRow = typeof auditLog.$inferInsert;

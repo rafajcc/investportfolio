@@ -3,6 +3,7 @@ import type {
   AssetValuation,
   CashBucket,
   FinancialAccount,
+  FxRate,
   LedgerSnapshot,
   LedgerTransaction,
   Position,
@@ -12,6 +13,7 @@ import type {
   AssetRow,
   AssetValuationRow,
   FinancialAccountRow,
+  FxRateRow,
   PortfolioRow,
   TransactionRow,
 } from '../infrastructure/db/schema';
@@ -72,9 +74,26 @@ export function toValuation(row: AssetValuationRow, assetName: string | null): A
     assetId: row.assetId,
     assetName,
     valuationDate: row.valuationDate,
+    valuationKind: row.valuationKind,
     unitPrice: row.unitPrice,
+    totalValue: row.totalValue,
     currency: row.currency,
     fxRateToBase: row.fxRateToBase,
+    note: row.note,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function toFxRate(row: FxRateRow): FxRate {
+  return {
+    id: row.id,
+    portfolioId: row.portfolioId,
+    fromCurrency: row.fromCurrency,
+    toCurrency: row.toCurrency,
+    rate: row.rate,
+    rateDate: row.rateDate,
+    source: row.source,
     note: row.note,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -94,7 +113,9 @@ export function latestValuationsByAsset(
       continue;
     }
     valuations[row.assetId] = {
+      kind: row.valuationKind,
       unitPrice: row.unitPrice,
+      totalValue: row.totalValue,
       currency: row.currency,
       fxRateToBase: row.fxRateToBase,
       asOf: row.valuationDate,

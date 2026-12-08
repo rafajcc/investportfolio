@@ -18,16 +18,19 @@ import {
   assets,
   auditLog,
   financialAccounts,
+  fxRates,
   ledgerWriteGuards,
   portfolios,
   transactions,
   type AssetRow,
   type AssetValuationRow,
   type FinancialAccountRow,
+  type FxRateRow,
   type NewAssetRow,
   type NewAssetValuationRow,
   type NewAuditLogRow,
   type NewFinancialAccountRow,
+  type NewFxRateRow,
   type NewPortfolioRow,
   type NewTransactionRow,
   type PortfolioRow,
@@ -471,6 +474,70 @@ export async function updateValuation(
 ): Promise<AssetValuationRow | undefined> {
   const [rows] = await db.batch([
     db.update(assetValuations).set(value).where(eq(assetValuations.id, id)).returning(),
+    db.insert(auditLog).values(audit),
+  ] as const);
+  return rows[0];
+}
+
+export async function listFxRates(
+  db: Database,
+  portfolioId: string,
+  filters: { fromCurrency?: string; toCurrency?: string } = {},
+): Promise<FxRateRow[]> {
+  const conditions: SQL[] = [eq(fxRates.portfolioId, portfolioId)];
+  if (filters.fromCurrency) conditions.push(eq(fxRates.fromCurrency, filters.fromCurrency));
+  if (filters.toCurrency) conditions.push(eq(fxRates.toCurrency, filters.toCurrency));
+  return db
+    .select()
+    .from(fxRates)
+    .where(and(...conditions))
+    .orderBy(desc(fxRates.rateDate), desc(fxRates.createdAt));
+}
+
+export async function getFxRate(
+  db: Database,
+  portfolioId: string,
+  fromCurrency: string,
+  toCurrency: string,
+  rateDate: string,
+): Promise<FxRateRow | undefined> {
+  return db
+    .select()
+    .from(fxRates)
+    .where(
+      and(
+        eq(fxRates.portfolioId, portfolioId),
+        eq(fxRates.fromCurrency, fromCurrency),
+        eq(fxRates.toCurrency, toCurrency),
+        eq(fxRates.rateDate, rateDate),
+      ),
+    )
+    .limit(1)
+    .get();
+}
+
+export async function insertFxRate(
+  db: Database,
+  value: NewFxRateRow,
+  audit: NewAuditLogRow,
+): Promise<FxRateRow> {
+  const [rows] = await db.batch([
+    db.insert(fxRates).values(value).returning(),
+    db.insert(auditLog).values(audit),
+  ] as const);
+  const row = rows[0];
+  if (!row) throw new Error('Failed to insert FX rate');
+  return row;
+}
+
+export async function updateFxRate(
+  db: Database,
+  id: string,
+  value: Partial<NewFxRateRow>,
+  audit: NewAuditLogRow,
+): Promise<FxRateRow | undefined> {
+  const [rows] = await db.batch([
+    db.update(fxRates).set(value).where(eq(fxRates.id, id)).returning(),
     db.insert(auditLog).values(audit),
   ] as const);
   return rows[0];

@@ -9,10 +9,12 @@ import type {
   Asset,
   AssetValuation,
   FinancialAccount,
+  FxRate,
   LedgerSnapshot,
   LedgerTransaction,
   Portfolio,
   PortfolioDetail,
+  PortfolioEvolutionPoint,
 } from '../../shared/finance-contracts';
 
 export type ApiResult<T> =
@@ -214,6 +216,11 @@ export const api = {
       }`,
     ),
 
+  evolution: (portfolioId: string) =>
+    request<PortfolioEvolutionPoint[]>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/evolution`,
+    ),
+
   valuations: (portfolioId: string) =>
     request<AssetValuation[]>(`/api/portfolios/${encodeURIComponent(portfolioId)}/valuations`),
 
@@ -222,13 +229,33 @@ export const api = {
     body: {
       assetId: string;
       valuationDate: string;
-      unitPrice: string;
+      valuationKind?: 'unit' | 'total';
+      unitPrice?: string;
+      totalValue?: string;
       currency?: string;
       fxRateToBase?: string;
       note?: string;
     },
   ) =>
     request<AssetValuation>(`/api/portfolios/${encodeURIComponent(portfolioId)}/valuations`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  fxRates: (portfolioId: string) =>
+    request<FxRate[]>(`/api/portfolios/${encodeURIComponent(portfolioId)}/fx-rates`),
+
+  upsertFxRate: (
+    portfolioId: string,
+    body: {
+      fromCurrency: string;
+      toCurrency: string;
+      rate: string;
+      rateDate: string;
+      note?: string;
+    },
+  ) =>
+    request<FxRate>(`/api/portfolios/${encodeURIComponent(portfolioId)}/fx-rates`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),

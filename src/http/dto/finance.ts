@@ -165,14 +165,64 @@ export const ledgerQuerySchema = z.object({
   groupBy: z.enum(['portfolio', 'account']).optional(),
 });
 
-export const upsertValuationSchema = z.object({
-  assetId: z.string().min(1).max(64),
-  valuationDate: dateString,
-  unitPrice: decimalString,
-  currency: currency.optional(),
-  fxRateToBase: optionalDecimal,
+export const upsertFxRateSchema = z.object({
+  fromCurrency: currency,
+  toCurrency: currency,
+  rate: decimalString,
+  rateDate: dateString,
   note: optionalText(2000),
 });
+
+export const fxRateQuerySchema = z.object({
+  fromCurrency: currency.optional(),
+  toCurrency: currency.optional(),
+});
+
+export const upsertValuationSchema = z
+  .object({
+    assetId: z.string().min(1).max(64),
+    valuationDate: dateString,
+    valuationKind: z.enum(['unit', 'total']).optional(),
+    unitPrice: optionalDecimal,
+    totalValue: optionalDecimal,
+    currency: currency.optional(),
+    fxRateToBase: optionalDecimal,
+    note: optionalText(2000),
+  })
+  .superRefine((value, ctx) => {
+    const kind = value.valuationKind ?? (value.totalValue ? 'total' : 'unit');
+    if (kind === 'unit') {
+      if (!value.unitPrice) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Unit price is required for a unit valuation.',
+          path: ['unitPrice'],
+        });
+      }
+      if (value.totalValue) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Total value is not allowed for a unit valuation.',
+          path: ['totalValue'],
+        });
+      }
+    } else {
+      if (!value.totalValue) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Total value is required for a total valuation.',
+          path: ['totalValue'],
+        });
+      }
+      if (value.unitPrice) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Unit price is not allowed for a total valuation.',
+          path: ['unitPrice'],
+        });
+      }
+    }
+  });
 
 export type CreatePortfolioDto = z.infer<typeof createPortfolioSchema>;
 export type UpdatePortfolioDto = z.infer<typeof updatePortfolioSchema>;
@@ -185,3 +235,5 @@ export type CorrectionDto = z.infer<typeof correctionSchema>;
 export type TransactionQueryDto = z.infer<typeof transactionQuerySchema>;
 export type LedgerQueryDto = z.infer<typeof ledgerQuerySchema>;
 export type UpsertValuationDto = z.infer<typeof upsertValuationSchema>;
+export type UpsertFxRateDto = z.infer<typeof upsertFxRateSchema>;
+export type FxRateQueryDto = z.infer<typeof fxRateQuerySchema>;

@@ -72,15 +72,41 @@ export interface Asset {
   updatedAt: string;
 }
 
+export type ValuationKind = 'unit' | 'total';
+
 export interface AssetValuation {
   id: string;
   portfolioId: string;
   assetId: string;
   assetName: string | null;
   valuationDate: string;
-  unitPrice: string;
+  valuationKind: ValuationKind;
+  unitPrice: string | null;
+  totalValue: string | null;
   currency: string;
   fxRateToBase: string;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PortfolioEvolutionPoint {
+  date: string;
+  pricedPositions: number;
+  unpricedPositions: number;
+  positionsBaseValue: string;
+  cashBaseValue: string;
+  totalBaseValue: string;
+}
+
+export interface FxRate {
+  id: string;
+  portfolioId: string;
+  fromCurrency: string;
+  toCurrency: string;
+  rate: string;
+  rateDate: string;
+  source: string;
   note: string | null;
   createdAt: string;
   updatedAt: string;
@@ -160,7 +186,9 @@ export interface LotConsumption {
 }
 
 export interface PositionValuation {
-  unitPrice: string;
+  kind: ValuationKind;
+  unitPrice: string | null;
+  totalValue: string | null;
   currency: string;
   fxRateToBase: string;
   asOf: string;

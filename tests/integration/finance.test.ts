@@ -78,8 +78,26 @@ interface Ledger {
 interface Valuation {
   assetId: string;
   valuationDate: string;
-  unitPrice: string;
+  valuationKind: 'unit' | 'total';
+  unitPrice: string | null;
+  totalValue: string | null;
   currency: string;
+}
+
+interface FxRate {
+  fromCurrency: string;
+  toCurrency: string;
+  rate: string;
+  rateDate: string;
+}
+
+interface EvolutionPoint {
+  date: string;
+  pricedPositions: number;
+  unpricedPositions: number;
+  positionsBaseValue: string;
+  cashBaseValue: string;
+  totalBaseValue: string;
 }
 
 async function createPortfolio(name: string): Promise<Portfolio> {
@@ -406,6 +424,92 @@ describe('finance API', () => {
 
     const ledger = (await (await api(`/api/portfolios/${portfolio.id}/ledger`)).json()) as Ledger;
     expect(ledger.positions[0]!.unrealizedResult).toBe('60');
+  });
+
+  it('supports total-value valuations only on consolidated positions', async () => {
+    const portfolio = await createPortfolio('Total valuation');
+    const account = await createAccount(portfolio.id);
+    const asset = await createAsset('Non-listed holding', { assetType: 'pension' });
+    await addTransaction(portfolio.id, account.id, {
+      type: 'BUY',
+      tradeDate: '2026-01-02',
+      currency: 'EUR',
+      assetId: asset.id,
+      quantity: '10',
+      unitPrice: '100',
+    });
+
+    const valuation = await post<Valuation>(`/api/portfolios/${portfolio.id}/valuations`, {
+      assetId: asset.id,
+      valuationDate: '2026-02-01',
+      valuationKind: 'total',
+      totalValue: '1250',
+    });
+    expect(valuation.valuationKind).toBe('total');
+    expect(valuation.totalValue).toBe('1250');
+    expect(valuation.unitPrice).toBeNull();
+
+    const ledger = (await (await api(`/api/portfolios/${portfolio.id}/ledger`)).json()) as Ledger;
+    expect(ledger.positions[0]!.unrealizedResult).toBe('250');
+    expect(ledger.positions[0]!.valuation).toMatchObject({ kind: 'total', totalValue: '1250' });
+
+    const accountLedger = (await (
+      await api(`/api/portfolios/${portfolio.id}/ledger?groupBy=account`)
+    ).json()) as Ledger & {
+      accountPositions: Array<{ unrealizedResult: string | null }>;
+    };
+    expect(accountLedger.accountPositions[0]!.unrealizedResult).toBeNull();
+  });
+
+  it('stores reusable manual FX rates and computes valuation evolution', async () => {
+    const portfolio = await createPortfolio('FX and evolution');
+    const account = await createAccount(portfolio.id);
+    const asset = await createAsset('FX holding');
+    await addTransaction(portfolio.id, account.id, {
+      type: 'BUY',
+      tradeDate: '2026-01-02',
+      currency: 'EUR',
+      assetId: asset.id,
+      quantity: '2',
+      unitPrice: '100',
+    });
+
+    const fxRate = await post<FxRate>(`/api/portfolios/${portfolio.id}/fx-rates`, {
+      fromCurrency: 'USD',
+      toCurrency: 'EUR',
+      rate: '0.92',
+      rateDate: '2026-01-02',
+    });
+    expect(fxRate.rate).toBe('0.92');
+
+    const rates = (await (
+      await api(`/api/portfolios/${portfolio.id}/fx-rates`)
+    ).json()) as FxRate[];
+    expect(rates).toHaveLength(1);
+
+    await post(`/api/portfolios/${portfolio.id}/valuations`, {
+      assetId: asset.id,
+      valuationDate: '2026-02-01',
+      unitPrice: '150',
+    });
+    await post(`/api/portfolios/${portfolio.id}/valuations`, {
+      assetId: asset.id,
+      valuationDate: '2026-03-01',
+      unitPrice: '175',
+    });
+
+    const evolution = (await (
+      await api(`/api/portfolios/${portfolio.id}/evolution`)
+    ).json()) as EvolutionPoint[];
+    expect(evolution).toHaveLength(2);
+    expect(evolution[1]).toMatchObject({
+      date: '2026-03-01',
+      pricedPositions: 1,
+      unpricedPositions: 0,
+      positionsBaseValue: '350',
+      cashBaseValue: '-200',
+      totalBaseValue: '150',
+    });
   });
 
   it('records corrections as append-only adjustments without rewriting history', async () => {
