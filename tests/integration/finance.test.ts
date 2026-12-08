@@ -30,6 +30,10 @@ interface Account {
   id: string;
   portfolioId: string;
   name: string;
+  institution: string | null;
+  accountType: string;
+  currency: string;
+  isArchived: boolean;
 }
 
 interface Asset {
@@ -43,9 +47,11 @@ interface Asset {
 interface Transaction {
   id: string;
   type: string;
+  tradeDate: string;
   quantity: string | null;
   cashEffect: string;
   correctionOf: string | null;
+  correctedBy: string | null;
 }
 
 interface Ledger {
@@ -451,5 +457,136 @@ describe('finance API', () => {
       }),
     });
     expect(response.status).toBe(404);
+  });
+
+  it('edits and archives accounts and blocks new ledger rows while archived', async () => {
+    const portfolio = await createPortfolio('Account lifecycle');
+    const account = await createAccount(portfolio.id, 'DEGIRO');
+    const patchAccount = (body: Record<string, unknown>) =>
+      api(`/api/portfolios/${portfolio.id}/accounts/${account.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+
+    const renameResponse = await patchAccount({
+      name: 'DEGIRO Main',
+      institution: 'DEGIRO',
+      accountType: 'broker',
+    });
+    expect(renameResponse.status).toBe(200);
+    expect((await renameResponse.json()) as Account).toMatchObject({
+      name: 'DEGIRO Main',
+      institution: 'DEGIRO',
+      accountType: 'broker',
+      isArchived: false,
+    });
+
+    await addTransaction(portfolio.id, account.id, {
+      type: 'DEPOSIT',
+      tradeDate: '2026-01-01',
+      currency: 'EUR',
+      grossAmount: '1000',
+    });
+
+    const currencyResponse = await patchAccount({ currency: 'USD' });
+    expect(currencyResponse.status).toBe(409);
+    expect(((await currencyResponse.json()) as { error: { code: string } }).error.code).toBe(
+      'CONFLICT',
+    );
+
+    const archiveResponse = await patchAccount({ isArchived: true });
+    expect(archiveResponse.status).toBe(200);
+    expect(((await archiveResponse.json()) as Account).isArchived).toBe(true);
+
+    const blockedResponse = await api(`/api/portfolios/${portfolio.id}/transactions`, {
+      method: 'POST',
+      body: JSON.stringify({
+        accountId: account.id,
+        type: 'DEPOSIT',
+        tradeDate: '2026-01-02',
+        currency: 'EUR',
+        grossAmount: '10',
+      }),
+    });
+    expect(blockedResponse.status).toBe(409);
+    expect(((await blockedResponse.json()) as { error: { code: string } }).error.code).toBe(
+      'CONFLICT',
+    );
+
+    // Archiving hides nothing: the account and its history stay readable.
+    const detail = (await (await api(`/api/portfolios/${portfolio.id}`)).json()) as {
+      accounts: Account[];
+    };
+    expect(detail.accounts[0]!.isArchived).toBe(true);
+    const history = (await (
+      await api(`/api/portfolios/${portfolio.id}/transactions`)
+    ).json()) as Transaction[];
+    expect(history).toHaveLength(1);
+
+    const restoreResponse = await patchAccount({ isArchived: false });
+    expect(restoreResponse.status).toBe(200);
+    await addTransaction(portfolio.id, account.id, {
+      type: 'DEPOSIT',
+      tradeDate: '2026-01-02',
+      currency: 'EUR',
+      grossAmount: '10',
+    });
+  });
+
+  it('filters and paginates the history and exposes correction links', async () => {
+    const portfolio = await createPortfolio('History');
+    const account = await createAccount(portfolio.id);
+    const asset = await createAsset('History stock');
+
+    const deposit = await addTransaction(portfolio.id, account.id, {
+      type: 'DEPOSIT',
+      tradeDate: '2026-01-01',
+      currency: 'EUR',
+      grossAmount: '1000',
+    });
+    const buy = await addTransaction(portfolio.id, account.id, {
+      type: 'BUY',
+      tradeDate: '2026-01-02',
+      currency: 'EUR',
+      assetId: asset.id,
+      quantity: '10',
+      unitPrice: '100',
+    });
+    await addTransaction(portfolio.id, account.id, {
+      type: 'DIVIDEND',
+      tradeDate: '2026-02-01',
+      currency: 'EUR',
+      assetId: asset.id,
+      grossAmount: '20',
+    });
+    const correction = await post<Transaction>(
+      `/api/portfolios/${portfolio.id}/transactions/${buy.id}/corrections`,
+      { quantity: '-1', unitPrice: '100', cashEffect: '100' },
+    );
+
+    const history = async (query: string) =>
+      (await (
+        await api(`/api/portfolios/${portfolio.id}/transactions?${query}`)
+      ).json()) as Transaction[];
+
+    const deposits = await history('type=DEPOSIT');
+    expect(deposits.map((entry) => entry.id)).toEqual([deposit.id]);
+
+    const byAccount = await history(`accountId=${account.id}`);
+    expect(byAccount).toHaveLength(4);
+
+    const byAsset = await history(`assetId=${asset.id}`);
+    expect(byAsset.map((entry) => entry.type).sort()).toEqual(['ADJUSTMENT', 'BUY', 'DIVIDEND']);
+
+    const byDate = await history('from=2026-01-02&to=2026-02-01');
+    expect(byDate).toHaveLength(3);
+
+    const firstPage = await history('limit=2&offset=0');
+    const secondPage = await history('limit=2&offset=2');
+    expect(firstPage.map((entry) => entry.id)).toEqual([expect.any(String), correction.id]);
+    expect(firstPage[0]!.type).toBe('DIVIDEND');
+    expect(secondPage.map((entry) => entry.id)).toEqual([buy.id, deposit.id]);
+
+    expect(byAccount.find((entry) => entry.id === buy.id)!.correctedBy).toBe(correction.id);
   });
 });

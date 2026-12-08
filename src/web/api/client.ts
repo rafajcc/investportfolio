@@ -134,6 +134,25 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  updateAccount: (
+    portfolioId: string,
+    accountId: string,
+    body: {
+      name?: string;
+      institution?: string | null;
+      accountType?: string;
+      currency?: string;
+      externalRef?: string | null;
+      isArchived?: boolean;
+    },
+  ) =>
+    request<FinancialAccount>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/accounts/${encodeURIComponent(
+        accountId,
+      )}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+
   assets: () => request<Asset[]>('/api/assets'),
 
   createAsset: (body: {
@@ -150,8 +169,29 @@ export const api = {
     notes?: string;
   }) => request<Asset>('/api/assets', { method: 'POST', body: JSON.stringify(body) }),
 
-  transactions: (portfolioId: string) =>
-    request<LedgerTransaction[]>(`/api/portfolios/${encodeURIComponent(portfolioId)}/transactions`),
+  transactions: (
+    portfolioId: string,
+    filters: {
+      assetId?: string;
+      accountId?: string;
+      type?: string;
+      from?: string;
+      to?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value !== undefined && value !== '') {
+        params.set(key, String(value));
+      }
+    }
+    const query = params.toString();
+    return request<LedgerTransaction[]>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/transactions${query ? `?${query}` : ''}`,
+    );
+  },
 
   createTransaction: (portfolioId: string, body: Record<string, unknown>) =>
     request<LedgerTransaction>(`/api/portfolios/${encodeURIComponent(portfolioId)}/transactions`, {

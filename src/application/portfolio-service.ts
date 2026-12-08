@@ -3,18 +3,22 @@ import { newId } from '../domain/ids';
 import { assertCurrency } from '../domain/money';
 import type { Database } from '../infrastructure/db/client';
 import {
+  countAccountTransactions,
   countPortfolioLedgerRows,
   insertAccount,
   insertAudit,
   insertPortfolio,
   listAccounts,
   listPortfolios,
+  updateAccount,
+  updateAccountIfNoTransactions,
   updatePortfolio,
   updatePortfolioBaseCurrencyIfEmpty,
 } from '../infrastructure/db/repositories/finance-repository';
+import type { FinancialAccountRow } from '../infrastructure/db/schema';
 import type { AccountType } from '../shared/finance-contracts';
 import { ACCOUNT_TYPES } from '../shared/finance-contracts';
-import { requireOwnedPortfolio } from './access';
+import { requireOwnedPortfolio, requirePortfolioAccount } from './access';
 import { toAccount, toPortfolio } from './mappers';
 
 export interface CreatePortfolioInput {
@@ -36,6 +40,15 @@ export interface CreateAccountInput {
   accountType?: AccountType;
   currency?: string;
   externalRef?: string | null;
+}
+
+export interface UpdateAccountInput {
+  name?: string;
+  institution?: string | null;
+  accountType?: AccountType;
+  currency?: string;
+  externalRef?: string | null;
+  isArchived?: boolean;
 }
 
 function requireName(value: string | undefined, field: string): string {
@@ -212,4 +225,99 @@ export async function createAccount(
   });
 
   return toAccount(row);
+}
+
+/**
+ * Edits account metadata and archive state. The currency is part of the
+ * historical cash identity, so it can only change while the account has no
+ * ledger rows; archiving is always allowed and keeps existing history visible.
+ */
+export async function editAccount(
+  db: Database,
+  userId: string,
+  portfolioId: string,
+  accountId: string,
+  input: UpdateAccountInput,
+  nowIso: string,
+) {
+  await requireOwnedPortfolio(db, portfolioId, userId);
+  const account = await requirePortfolioAccount(db, portfolioId, accountId);
+
+  const values: {
+    name?: string;
+    institution?: string | null;
+    accountType?: AccountType;
+    currency?: string;
+    externalRef?: string | null;
+    isArchived?: boolean;
+    updatedAt: string;
+  } = { updatedAt: nowIso };
+
+  if (input.name !== undefined) {
+    values.name = requireName(input.name, 'Account name');
+  }
+  if (input.institution !== undefined) {
+    values.institution = optionalText(input.institution);
+  }
+  if (input.accountType !== undefined) {
+    if (!(ACCOUNT_TYPES as readonly string[]).includes(input.accountType)) {
+      throw new DomainError('VALIDATION_ERROR', 'Unsupported financial account type.');
+    }
+    values.accountType = input.accountType;
+  }
+  if (input.externalRef !== undefined) {
+    values.externalRef = optionalText(input.externalRef);
+  }
+  if (input.currency !== undefined) {
+    const currency = assertCurrency(input.currency.trim().toUpperCase(), 'account currency');
+    if (currency !== account.currency) {
+      values.currency = currency;
+      // The currency is part of the historical cash identity: change it only
+      // while the account is empty, in one conditional statement.
+      const row = await updateAccountIfNoTransactions(db, accountId, values);
+      if (!row) {
+        const ledgerRows = await countAccountTransactions(db, accountId);
+        if (ledgerRows > 0) {
+          throw new DomainError(
+            'CONFLICT',
+            'The account currency cannot be changed once transactions exist; historical rows keep the currency they were recorded with.',
+            { accountId, transactions: ledgerRows },
+          );
+        }
+        throw new DomainError('NOT_FOUND', 'Financial account not found.');
+      }
+      await auditAccountUpdate(db, userId, portfolioId, row, nowIso);
+      return toAccount(row);
+    }
+  }
+  if (input.isArchived !== undefined) {
+    values.isArchived = input.isArchived;
+  }
+
+  const row = await updateAccount(db, accountId, values);
+  if (!row) {
+    throw new DomainError('NOT_FOUND', 'Financial account not found.');
+  }
+
+  await auditAccountUpdate(db, userId, portfolioId, row, nowIso);
+
+  return toAccount(row);
+}
+
+async function auditAccountUpdate(
+  db: Database,
+  userId: string,
+  portfolioId: string,
+  row: FinancialAccountRow,
+  nowIso: string,
+): Promise<void> {
+  await insertAudit(db, {
+    id: newId(),
+    userId,
+    action: 'account.update',
+    entityType: 'financial_account',
+    entityId: row.id,
+    metadata: JSON.stringify({ portfolioId, isArchived: row.isArchived }),
+    createdAt: nowIso,
+  });
 }

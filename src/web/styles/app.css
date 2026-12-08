@@ -803,6 +803,48 @@ select:focus,
   width: 100%;
 }
 
+.account-row {
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.account-meta {
+  display: block;
+}
+
+.archived-badge {
+  margin-left: 0.4rem;
+  opacity: 0.85;
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: flex-end;
+}
+
+.account-edit-form {
+  grid-column: 1 / -1;
+  margin-top: 0.6rem;
+}
+
+.history-filters {
+  align-items: end;
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
+  margin: 0.8rem 0;
+}
+
+.pagination-bar {
+  align-items: center;
+  display: flex;
+  gap: 0.7rem;
+  justify-content: space-between;
+  margin-top: 0.7rem;
+}
+
 table {
   border-collapse: collapse;
   font-size: 0.84rem;
@@ -890,6 +932,10 @@ tbody tr:last-child td {
   .correction-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .history-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 760px) {
@@ -908,6 +954,18 @@ tbody tr:last-child td {
     align-items: start;
     flex-direction: column;
     width: 100%;
+  }
+
+  .history-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .account-row {
+    grid-template-columns: 1fr;
+  }
+
+  .row-actions {
+    justify-content: flex-start;
   }
 
   .portfolio-select select {

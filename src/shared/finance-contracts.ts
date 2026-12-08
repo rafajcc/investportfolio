@@ -114,6 +114,8 @@ export interface LedgerTransaction {
   note: string | null;
   externalRef: string | null;
   correctionOf: string | null;
+  /** Id of the append-only adjustment that corrects this row, when one exists. */
+  correctedBy: string | null;
   createdAt: string;
 }
 

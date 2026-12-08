@@ -1,4 +1,16 @@
-import { and, asc, count, desc, eq, gte, lte, max, notExists, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  lte,
+  max,
+  notExists,
+  type SQL,
+} from 'drizzle-orm';
 import { MAX_TRANSACTIONS_INLINE } from '../../../domain/ledger/limits';
 import type { Database } from '../client';
 import {
@@ -115,6 +127,54 @@ export async function insertAccount(
   return row;
 }
 
+export async function updateAccount(
+  db: Database,
+  id: string,
+  value: Partial<NewFinancialAccountRow>,
+): Promise<FinancialAccountRow | undefined> {
+  const rows = await db
+    .update(financialAccounts)
+    .set(value)
+    .where(eq(financialAccounts.id, id))
+    .returning();
+  return rows[0];
+}
+
+/**
+ * Updates account fields only while the account has no ledger rows. Used for the
+ * currency, which is part of the historical cash identity: the emptiness check
+ * and the write are one conditional UPDATE, so a concurrent transaction cannot
+ * slip between them.
+ */
+export async function updateAccountIfNoTransactions(
+  db: Database,
+  id: string,
+  value: Partial<NewFinancialAccountRow>,
+): Promise<FinancialAccountRow | undefined> {
+  const rows = await db
+    .update(financialAccounts)
+    .set(value)
+    .where(
+      and(
+        eq(financialAccounts.id, id),
+        notExists(
+          db.select({ one: count() }).from(transactions).where(eq(transactions.accountId, id)),
+        ),
+      ),
+    )
+    .returning();
+  return rows[0];
+}
+
+export async function countAccountTransactions(db: Database, accountId: string): Promise<number> {
+  const row = await db
+    .select({ value: count() })
+    .from(transactions)
+    .where(eq(transactions.accountId, accountId))
+    .get();
+  return row?.value ?? 0;
+}
+
 export async function listAssets(db: Database): Promise<AssetRow[]> {
   return db.select().from(assets).orderBy(asc(assets.name));
 }
@@ -152,6 +212,7 @@ export interface TransactionFilters {
   readonly from?: string;
   readonly to?: string;
   readonly limit?: number;
+  readonly offset?: number;
 }
 
 function transactionConditions(portfolioId: string, filters: TransactionFilters): SQL[] {
@@ -184,7 +245,42 @@ export async function listTransactions(
     .from(transactions)
     .where(and(...transactionConditions(portfolioId, filters)))
     .orderBy(desc(transactions.tradeDate), desc(transactions.createdAt), desc(transactions.id))
-    .limit(filters.limit ?? 500);
+    .limit(filters.limit ?? 500)
+    .offset(filters.offset ?? 0);
+}
+
+export interface TransactionCorrectionLink {
+  readonly id: string;
+  readonly correctionOf: string;
+}
+
+/**
+ * Resolves the adjustment rows that correct a page of transactions. This keeps
+ * the correction relationship visible in the API without loading the full
+ * ledger into the browser.
+ */
+export async function listCorrectionsForTransactions(
+  db: Database,
+  portfolioId: string,
+  transactionIds: readonly string[],
+): Promise<TransactionCorrectionLink[]> {
+  if (transactionIds.length === 0) {
+    return [];
+  }
+  const rows = await db
+    .select({ id: transactions.id, correctionOf: transactions.correctionOf })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.portfolioId, portfolioId),
+        inArray(transactions.correctionOf, [...transactionIds]),
+      ),
+    )
+    .orderBy(asc(transactions.createdAt), asc(transactions.id));
+
+  return rows.flatMap((row) =>
+    row.correctionOf ? [{ id: row.id, correctionOf: row.correctionOf }] : [],
+  );
 }
 
 export async function listTransactionsForReplay(

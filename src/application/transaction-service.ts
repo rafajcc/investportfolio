@@ -15,6 +15,7 @@ import {
   insertTransactionGuarded,
   listAccounts,
   listAssets,
+  listCorrectionsForTransactions,
   listTransactions,
   listTransactionsForReplay,
   listValuations,
@@ -247,7 +248,10 @@ export async function createTransaction(
     );
   }
 
-  await requirePortfolioAccount(db, portfolioId, input.accountId);
+  const account = await requirePortfolioAccount(db, portfolioId, input.accountId);
+  if (account.isArchived) {
+    throw new DomainError('CONFLICT', 'Cannot add transactions to an archived financial account.');
+  }
   const asset = await loadAssetIfPresent(db, input.assetId);
 
   if ((input.type === 'BUY' || input.type === 'SELL') && !asset) {
@@ -408,6 +412,13 @@ export async function correctTransaction(
   if (!original) {
     throw new DomainError('NOT_FOUND', 'Transaction to correct was not found.');
   }
+  const account = await requirePortfolioAccount(db, portfolioId, original.accountId);
+  if (account.isArchived) {
+    throw new DomainError(
+      'CONFLICT',
+      'Cannot correct transactions in an archived financial account.',
+    );
+  }
 
   const tradeDate = assertIsoDate(input.tradeDate ?? original.tradeDate, 'trade date');
   if (tradeDate < original.tradeDate) {
@@ -488,7 +499,14 @@ export async function getTransactions(
   filters: TransactionFilters,
 ) {
   await requireOwnedPortfolio(db, portfolioId, userId);
-  return (await listTransactions(db, portfolioId, filters)).map(toTransaction);
+  const rows = await listTransactions(db, portfolioId, filters);
+  const corrections = await listCorrectionsForTransactions(
+    db,
+    portfolioId,
+    rows.map((row) => row.id),
+  );
+  const correctedBy = new Map(corrections.map((entry) => [entry.correctionOf, entry.id]));
+  return rows.map((row) => toTransaction(row, correctedBy.get(row.id) ?? null));
 }
 
 export async function getLedgerSnapshot(

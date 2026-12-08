@@ -60,6 +60,19 @@ export const createAccountSchema = z.object({
   externalRef: optionalText(160),
 });
 
+export const updateAccountSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Account name is required.').max(120).optional(),
+    institution: optionalText(160),
+    accountType: z.enum(ACCOUNT_TYPES).optional(),
+    currency: currency.optional(),
+    externalRef: optionalText(160),
+    isArchived: z.boolean().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Provide at least one field to update.',
+  });
+
 export const createAssetSchema = z.object({
   name: z.string().trim().min(1, 'Asset name is required.').max(160),
   assetType: z.enum(ASSET_TYPES),
@@ -144,6 +157,7 @@ export const transactionQuerySchema = z.object({
   from: dateString.optional(),
   to: dateString.optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
+  offset: z.coerce.number().int().min(0).max(100000).optional(),
 });
 
 export const ledgerQuerySchema = z.object({
@@ -163,6 +177,7 @@ export const upsertValuationSchema = z.object({
 export type CreatePortfolioDto = z.infer<typeof createPortfolioSchema>;
 export type UpdatePortfolioDto = z.infer<typeof updatePortfolioSchema>;
 export type CreateAccountDto = z.infer<typeof createAccountSchema>;
+export type UpdateAccountDto = z.infer<typeof updateAccountSchema>;
 export type CreateAssetDto = z.infer<typeof createAssetSchema>;
 export type UpdateAssetDto = z.infer<typeof updateAssetSchema>;
 export type CreateTransactionDto = z.infer<typeof createTransactionSchema>;

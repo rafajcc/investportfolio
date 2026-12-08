@@ -12,6 +12,7 @@ import {
   createTransactionSchema,
   ledgerQuerySchema,
   transactionQuerySchema,
+  updateAccountSchema,
   updateAssetSchema,
   updatePortfolioSchema,
   upsertValuationSchema,
@@ -19,6 +20,7 @@ import {
 import {
   createAccount,
   createPortfolio,
+  editAccount,
   editPortfolio,
   getAccounts,
   getPortfolios,
@@ -84,6 +86,23 @@ financeRoutes.post('/portfolios/:portfolioId/accounts', async (c) => {
   return c.json(
     await createAccount(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
     201,
+  );
+});
+
+financeRoutes.patch('/portfolios/:portfolioId/accounts/:accountId', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const accountId = requireParam(c, 'accountId');
+  const input = await parseBody(c, updateAccountSchema);
+  return c.json(
+    await editAccount(
+      db,
+      c.get('user').id,
+      portfolioId,
+      accountId,
+      input,
+      new Date().toISOString(),
+    ),
   );
 });
 

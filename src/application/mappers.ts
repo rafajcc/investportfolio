@@ -104,7 +104,10 @@ export function latestValuationsByAsset(
   return valuations;
 }
 
-export function toTransaction(row: TransactionRow): LedgerTransaction {
+export function toTransaction(
+  row: TransactionRow,
+  correctedBy: string | null = null,
+): LedgerTransaction {
   return {
     id: row.id,
     portfolioId: row.portfolioId,
@@ -131,6 +134,7 @@ export function toTransaction(row: TransactionRow): LedgerTransaction {
     note: row.note,
     externalRef: row.externalRef,
     correctionOf: row.correctionOf,
+    correctedBy,
     createdAt: row.createdAt,
   };
 }

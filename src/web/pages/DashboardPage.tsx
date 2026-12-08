@@ -6,6 +6,7 @@ import {
   type AccountType,
   type Asset,
   type AssetValuation,
+  type FinancialAccount,
   type LedgerSnapshot,
   type LedgerTransaction,
   type LedgerTransactionType,
@@ -23,6 +24,24 @@ interface DashboardPageProps {
 }
 
 const CREATABLE_TYPES = LEDGER_TRANSACTION_TYPES.filter((type) => type !== 'ADJUSTMENT');
+
+const HISTORY_PAGE_SIZE = 25;
+
+interface HistoryFilters {
+  assetId: string;
+  accountId: string;
+  type: string;
+  from: string;
+  to: string;
+}
+
+const EMPTY_HISTORY_FILTERS: HistoryFilters = {
+  assetId: '',
+  accountId: '',
+  type: '',
+  from: '',
+  to: '',
+};
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
@@ -99,6 +118,18 @@ export function DashboardPage({
   const [positionScope, setPositionScope] = useState<'portfolio' | 'account'>('portfolio');
   const [correctionId, setCorrectionId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [historyFilters, setHistoryFilters] = useState<HistoryFilters>(EMPTY_HISTORY_FILTERS);
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const [historyHasNext, setHistoryHasNext] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyReload, setHistoryReload] = useState(0);
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+  const [accountEditForm, setAccountEditForm] = useState({
+    name: '',
+    institution: '',
+    accountType: 'broker' as AccountType,
+    currency: 'EUR',
+  });
 
   const [portfolioForm, setPortfolioForm] = useState({ name: '', baseCurrency: 'EUR' });
   const [accountForm, setAccountForm] = useState({
@@ -129,6 +160,7 @@ export function DashboardPage({
 
   const selectedPortfolio = portfolios.find((portfolio) => portfolio.id === selectedId) ?? null;
   const baseCurrency = selectedPortfolio?.baseCurrency ?? 'EUR';
+  const activeAccounts = (detail?.accounts ?? []).filter((account) => !account.isArchived);
 
   const finish = useCallback(
     async <T,>(result: ApiResult<T>, success?: string): Promise<T | null> => {
@@ -176,26 +208,23 @@ export function DashboardPage({
   const loadPortfolioData = useCallback(
     async (portfolioId: string) => {
       setStatus('loading');
-      const [detailResult, ledgerResult, transactionResult, valuationResult] = await Promise.all([
+      const [detailResult, ledgerResult, valuationResult] = await Promise.all([
         api.portfolio(portfolioId),
         api.ledger(portfolioId),
-        api.transactions(portfolioId),
         api.valuations(portfolioId),
       ]);
 
       const detailData = await finish(detailResult);
       const ledgerData = await finish(ledgerResult);
-      const transactionData = await finish(transactionResult);
       const valuationData = await finish(valuationResult);
 
-      if (!detailData || !ledgerData || !transactionData || !valuationData) {
+      if (!detailData || !ledgerData || !valuationData) {
         setStatus('error');
         return;
       }
 
       setDetail(detailData);
       setLedger(ledgerData);
-      setTransactions(transactionData);
       setValuations(valuationData);
       setAccountForm((current) => ({
         ...current,
@@ -205,12 +234,38 @@ export function DashboardPage({
         ...current,
         accountId: detailData.accounts.some((account) => account.id === current.accountId)
           ? current.accountId
-          : (detailData.accounts[0]?.id ?? ''),
+          : (detailData.accounts.find((account) => !account.isArchived)?.id ?? ''),
       }));
       setStatus('ready');
     },
     [finish],
   );
+
+  const loadHistory = useCallback(
+    async (portfolioId: string, filters: HistoryFilters, offset: number) => {
+      setHistoryLoading(true);
+      const data = await finish(
+        await api.transactions(portfolioId, {
+          ...filters,
+          limit: HISTORY_PAGE_SIZE + 1,
+          offset,
+        }),
+      );
+      if (data) {
+        setHistoryHasNext(data.length > HISTORY_PAGE_SIZE);
+        setTransactions(data.slice(0, HISTORY_PAGE_SIZE));
+      }
+      setHistoryLoading(false);
+    },
+    [finish],
+  );
+
+  const selectPortfolio = (portfolioId: string) => {
+    setHistoryFilters(EMPTY_HISTORY_FILTERS);
+    setHistoryOffset(0);
+    setEditingAccountId(null);
+    setSelectedId(portfolioId);
+  };
 
   useEffect(() => {
     void loadPortfolios();
@@ -225,8 +280,15 @@ export function DashboardPage({
       setLedger(null);
       setTransactions([]);
       setValuations([]);
+      setHistoryHasNext(false);
     }
   }, [selectedId, loadPortfolioData]);
+
+  useEffect(() => {
+    if (selectedId) {
+      void loadHistory(selectedId, historyFilters, historyOffset);
+    }
+  }, [selectedId, historyFilters, historyOffset, historyReload, loadHistory]);
 
   const refreshPortfolio = async (message: string) => {
     if (!selectedId) {
@@ -288,6 +350,54 @@ export function DashboardPage({
     if (data) {
       setAccountForm((current) => ({ ...current, name: '', institution: '' }));
       await refreshPortfolio('Financial account created.');
+    }
+    setBusy(false);
+  };
+
+  const handleEditAccountStart = (account: FinancialAccount) => {
+    setEditingAccountId(account.id);
+    setAccountEditForm({
+      name: account.name,
+      institution: account.institution ?? '',
+      accountType: account.accountType,
+      currency: account.currency,
+    });
+  };
+
+  const handleUpdateAccount = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedId || !editingAccountId) {
+      return;
+    }
+    setBusy(true);
+    const data = await finish(
+      await api.updateAccount(selectedId, editingAccountId, {
+        name: accountEditForm.name,
+        institution: nonEmpty(accountEditForm.institution) ?? null,
+        accountType: accountEditForm.accountType,
+        currency: accountEditForm.currency,
+      }),
+    );
+    if (data) {
+      setEditingAccountId(null);
+      await refreshPortfolio('Financial account updated.');
+    }
+    setBusy(false);
+  };
+
+  const handleArchiveAccount = async (account: FinancialAccount) => {
+    if (!selectedId) {
+      return;
+    }
+    setBusy(true);
+    const data = await finish(
+      await api.updateAccount(selectedId, account.id, { isArchived: !account.isArchived }),
+    );
+    if (data) {
+      setEditingAccountId((current) => (current === account.id ? null : current));
+      await refreshPortfolio(
+        account.isArchived ? 'Financial account restored.' : 'Financial account archived.',
+      );
     }
     setBusy(false);
   };
@@ -373,6 +483,8 @@ export function DashboardPage({
         accountId: current.accountId,
         tradeDate: current.tradeDate,
       }));
+      setHistoryOffset(0);
+      setHistoryReload((current) => current + 1);
       await loadPortfolioData(selectedId);
     }
     setBusy(false);
@@ -389,6 +501,8 @@ export function DashboardPage({
     );
     if (data) {
       setCorrectionId(null);
+      setHistoryOffset(0);
+      setHistoryReload((current) => current + 1);
       await loadPortfolioData(selectedId);
     }
     setBusy(false);
@@ -476,7 +590,7 @@ export function DashboardPage({
         <div className="topbar-actions">
           <label className="portfolio-select">
             <span className="muted tiny">Portfolio</span>
-            <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+            <select value={selectedId} onChange={(event) => selectPortfolio(event.target.value)}>
               <option value="">Select…</option>
               {portfolios.map((portfolio) => (
                 <option key={portfolio.id} value={portfolio.id}>
@@ -546,7 +660,7 @@ export function DashboardPage({
                   <button
                     type="button"
                     className={`list-link ${portfolio.id === selectedId ? 'active' : ''}`}
-                    onClick={() => setSelectedId(portfolio.id)}
+                    onClick={() => selectPortfolio(portfolio.id)}
                   >
                     <span>{portfolio.name}</span>
                     <span className="muted tiny">
@@ -618,12 +732,116 @@ export function DashboardPage({
             </p>
             <ul className="compact-list">
               {accounts.map((account) => (
-                <li key={account.id} className="static-row">
-                  <span>{account.name}</span>
-                  <span className="muted tiny">
-                    {account.accountType} · {account.currency}
-                    {account.institution ? ` · ${account.institution}` : ''}
-                  </span>
+                <li key={account.id} className="static-row account-row">
+                  <div>
+                    <span>{account.name}</span>
+                    {account.isArchived ? (
+                      <span className="type-badge archived-badge">archived</span>
+                    ) : null}
+                    <span className="muted tiny account-meta">
+                      {account.accountType} · {account.currency}
+                      {account.institution ? ` · ${account.institution}` : ''}
+                    </span>
+                  </div>
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="button ghost tiny-button"
+                      onClick={() =>
+                        editingAccountId === account.id
+                          ? setEditingAccountId(null)
+                          : handleEditAccountStart(account)
+                      }
+                      disabled={busy}
+                    >
+                      {editingAccountId === account.id ? 'Close' : 'Edit'}
+                    </button>
+                    <button
+                      type="button"
+                      className="button ghost tiny-button"
+                      onClick={() => void handleArchiveAccount(account)}
+                      disabled={busy}
+                    >
+                      {account.isArchived ? 'Restore' : 'Archive'}
+                    </button>
+                  </div>
+                  {editingAccountId === account.id ? (
+                    <form
+                      className="stack-form account-edit-form"
+                      onSubmit={(event) => void handleUpdateAccount(event)}
+                    >
+                      <label>
+                        Account name
+                        <input
+                          value={accountEditForm.name}
+                          onChange={(event) =>
+                            setAccountEditForm((current) => ({
+                              ...current,
+                              name: event.target.value,
+                            }))
+                          }
+                          required
+                        />
+                      </label>
+                      <div className="field-row">
+                        <label>
+                          Type
+                          <select
+                            value={accountEditForm.accountType}
+                            onChange={(event) =>
+                              setAccountEditForm((current) => ({
+                                ...current,
+                                accountType: event.target.value as AccountType,
+                              }))
+                            }
+                          >
+                            {['broker', 'bank', 'cash', 'pension', 'other'].map((type) => (
+                              <option key={type} value={type}>
+                                {type}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          Currency
+                          <input
+                            value={accountEditForm.currency}
+                            maxLength={3}
+                            onChange={(event) =>
+                              setAccountEditForm((current) => ({
+                                ...current,
+                                currency: event.target.value.toUpperCase(),
+                              }))
+                            }
+                          />
+                        </label>
+                      </div>
+                      <label>
+                        Institution (optional)
+                        <input
+                          value={accountEditForm.institution}
+                          onChange={(event) =>
+                            setAccountEditForm((current) => ({
+                              ...current,
+                              institution: event.target.value,
+                            }))
+                          }
+                        />
+                      </label>
+                      <div className="row-actions">
+                        <button type="submit" className="button secondary" disabled={busy}>
+                          Save account
+                        </button>
+                        <button
+                          type="button"
+                          className="button ghost"
+                          onClick={() => setEditingAccountId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
                 </li>
               ))}
               {accounts.length === 0 ? <li className="muted small">No accounts yet.</li> : null}
@@ -971,15 +1189,17 @@ export function DashboardPage({
             <label>
               Account
               <select
-                value={txForm.accountId || accounts[0]?.id || ''}
+                value={txForm.accountId || activeAccounts[0]?.id || ''}
                 onChange={(event) =>
                   setTxForm((current) => ({ ...current, accountId: event.target.value }))
                 }
                 required
-                disabled={accounts.length === 0}
+                disabled={activeAccounts.length === 0}
               >
-                {accounts.length === 0 ? <option value="">Add an account first</option> : null}
-                {accounts.map((account) => (
+                {activeAccounts.length === 0 ? (
+                  <option value="">Add or restore an account first</option>
+                ) : null}
+                {activeAccounts.map((account) => (
                   <option key={account.id} value={account.id}>
                     {account.name} ({account.currency})
                   </option>
@@ -1369,8 +1589,97 @@ export function DashboardPage({
               <p className="eyebrow">Immutable history</p>
               <h2 id="history-title">Transactions</h2>
             </div>
-            <span className="status-pill">{transactions.length} rows</span>
+            <span className="status-pill">
+              {historyLoading ? 'loading…' : `${transactions.length} rows`}
+            </span>
           </div>
+
+          <form className="history-filters" onSubmit={(event) => event.preventDefault()}>
+            <label>
+              Asset
+              <select
+                value={historyFilters.assetId}
+                onChange={(event) => {
+                  setHistoryOffset(0);
+                  setHistoryFilters((current) => ({ ...current, assetId: event.target.value }));
+                }}
+              >
+                <option value="">All assets</option>
+                {assets.map((asset) => (
+                  <option key={asset.id} value={asset.id}>
+                    {asset.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Account
+              <select
+                value={historyFilters.accountId}
+                onChange={(event) => {
+                  setHistoryOffset(0);
+                  setHistoryFilters((current) => ({ ...current, accountId: event.target.value }));
+                }}
+              >
+                <option value="">All accounts</option>
+                {accounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                    {account.isArchived ? ' (archived)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Type
+              <select
+                value={historyFilters.type}
+                onChange={(event) => {
+                  setHistoryOffset(0);
+                  setHistoryFilters((current) => ({ ...current, type: event.target.value }));
+                }}
+              >
+                <option value="">All types</option>
+                {LEDGER_TRANSACTION_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              From
+              <input
+                type="date"
+                value={historyFilters.from}
+                onChange={(event) => {
+                  setHistoryOffset(0);
+                  setHistoryFilters((current) => ({ ...current, from: event.target.value }));
+                }}
+              />
+            </label>
+            <label>
+              To
+              <input
+                type="date"
+                value={historyFilters.to}
+                onChange={(event) => {
+                  setHistoryOffset(0);
+                  setHistoryFilters((current) => ({ ...current, to: event.target.value }));
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="button ghost tiny-button"
+              onClick={() => {
+                setHistoryOffset(0);
+                setHistoryFilters(EMPTY_HISTORY_FILTERS);
+              }}
+            >
+              Reset filters
+            </button>
+          </form>
 
           <div className="table-scroll">
             <table>
@@ -1417,6 +1726,33 @@ export function DashboardPage({
                 ) : null}
               </tbody>
             </table>
+          </div>
+
+          <div className="pagination-bar">
+            <button
+              type="button"
+              className="button ghost tiny-button"
+              onClick={() =>
+                setHistoryOffset((current) => Math.max(0, current - HISTORY_PAGE_SIZE))
+              }
+              disabled={historyOffset === 0 || historyLoading}
+            >
+              Previous
+            </button>
+            <span className="muted small">
+              {transactions.length === 0
+                ? 'No rows'
+                : `Rows ${historyOffset + 1}–${historyOffset + transactions.length}`}
+              {historyHasNext ? ' · more available' : ''}
+            </span>
+            <button
+              type="button"
+              className="button ghost tiny-button"
+              onClick={() => setHistoryOffset((current) => current + HISTORY_PAGE_SIZE)}
+              disabled={!historyHasNext || historyLoading}
+            >
+              Next
+            </button>
           </div>
         </section>
       </main>
@@ -1507,6 +1843,9 @@ function HistoryRow({
           <span className="type-badge">{transaction.type}</span>
           {transaction.correctionOf ? (
             <span className="muted tiny"> corrects {transaction.correctionOf.slice(-6)}</span>
+          ) : null}
+          {transaction.correctedBy ? (
+            <span className="muted tiny"> · corrected by {transaction.correctedBy.slice(-6)}</span>
           ) : null}
         </td>
         <td>{assetName ?? '—'}</td>
