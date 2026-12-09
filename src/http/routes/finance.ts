@@ -10,6 +10,8 @@ import {
   createAssetSchema,
   createPortfolioSchema,
   createTransactionSchema,
+  csvImportSchema,
+  csvPreviewSchema,
   asOfQuerySchema,
   fxRateQuerySchema,
   ledgerQuerySchema,
@@ -40,6 +42,7 @@ import { getValuations, upsertValuation } from '../../application/valuation-serv
 import { getFxRates, upsertFxRate } from '../../application/fx-rate-service';
 import { getDividendSummary } from '../../application/dividend-service';
 import { getNetWorthSummary } from '../../application/net-worth-service';
+import { importCsvTransactions, previewCsvImport } from '../../application/csv-import-service';
 import type { PortfolioDetail } from '../../shared/finance-contracts';
 
 export const financeRoutes = new Hono<AppEnv>();
@@ -163,6 +166,30 @@ financeRoutes.post('/portfolios/:portfolioId/transactions', async (c) => {
   const input = await parseBody(c, createTransactionSchema);
   return c.json(
     await createTransaction(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
+    201,
+  );
+});
+
+financeRoutes.post('/portfolios/:portfolioId/imports/csv/preview', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const input = await parseBody(c, csvPreviewSchema);
+  return c.json(await previewCsvImport(db, c.get('user').id, portfolioId, input));
+});
+
+financeRoutes.post('/portfolios/:portfolioId/imports/csv', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const input = await parseBody(c, csvImportSchema);
+  return c.json(
+    await importCsvTransactions(
+      db,
+      c.get('user').id,
+      portfolioId,
+      input,
+      input.excludeRows ?? [],
+      new Date().toISOString(),
+    ),
     201,
   );
 });

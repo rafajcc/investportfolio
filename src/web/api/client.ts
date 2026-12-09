@@ -8,6 +8,8 @@ import type {
 import type {
   Asset,
   AssetValuation,
+  CsvImportPreview,
+  CsvImportResult,
   DividendSummary,
   FinancialAccount,
   FxRate,
@@ -22,6 +24,14 @@ import type {
 export type ApiResult<T> =
   | { ok: true; status: number; data: T }
   | { ok: false; status: number; error: string; code?: string };
+
+export interface CsvImportRequest {
+  csvText: string;
+  delimiter?: string;
+  hasHeader?: boolean;
+  mapping?: Record<string, string>;
+  defaultAccountId?: string;
+}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {
   const headers = new Headers(init.headers);
@@ -232,6 +242,18 @@ export const api = {
       )}/corrections`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
+
+  previewCsvImport: (portfolioId: string, body: CsvImportRequest) =>
+    request<CsvImportPreview>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/imports/csv/preview`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  importCsv: (portfolioId: string, body: CsvImportRequest & { excludeRows?: number[] }) =>
+    request<CsvImportResult>(`/api/portfolios/${encodeURIComponent(portfolioId)}/imports/csv`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   ledger: (portfolioId: string, asOf?: string) =>
     request<LedgerSnapshot>(

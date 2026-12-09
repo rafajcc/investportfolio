@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { apiFetch, loginWithTotp } from '../helpers/api';
+import type { CsvImportPreview, CsvImportResult } from '../../src/shared/finance-contracts';
 
 let cookie = '';
 
@@ -1130,5 +1131,158 @@ describe('finance API', () => {
     ).toBe(1);
     expect(summary.byCategory.find((group) => group.key === 'manual_asset')!.unpricedCount).toBe(1);
     expect(summary.warnings.join(' ')).toMatch(/No valuation/u);
+  });
+
+  it('imports European CSV rows through the existing ledger validation', async () => {
+    const portfolio = await createPortfolio('CSV import');
+    const broker = await createAccount(portfolio.id, 'Broker');
+    const bank = await createAccount(portfolio.id, 'Bank');
+    const asset = await createAsset('CSV Test AG', { ticker: 'CSV' });
+
+    const csv = [
+      'Datum;Typ;Wertpapier;Konto;Stück;Kurs;Betrag;Gebühr;Währung',
+      '02.01.2026;Kauf;CSV Test AG;Broker;10;100,50;;1,25;EUR',
+      '03.01.2026;Einzahlung;;Broker;;;2.000,00;;EUR',
+      '04.01.2026;Verkauf;CSV Test AG;Broker;4;120,00;;0,50;EUR',
+      '05.01.2026;Einzahlung;;Bank;;;500,00;;EUR',
+    ].join('\n');
+    const mapping = {
+      tradeDate: 'Datum',
+      type: 'Typ',
+      asset: 'Wertpapier',
+      account: 'Konto',
+      quantity: 'Stück',
+      unitPrice: 'Kurs',
+      grossAmount: 'Betrag',
+      commission: 'Gebühr',
+      currency: 'Währung',
+    };
+
+    const preview = await post<CsvImportPreview>(
+      `/api/portfolios/${portfolio.id}/imports/csv/preview`,
+      { csvText: csv, mapping },
+    );
+    expect(preview.delimiter).toBe(';');
+    expect(preview.rowCount).toBe(4);
+    expect(preview.validCount).toBe(4);
+    expect(preview.invalidCount).toBe(0);
+    expect(preview.rows[0]?.draft).toMatchObject({
+      type: 'BUY',
+      tradeDate: '2026-01-02',
+      assetId: asset.id,
+      accountId: broker.id,
+      quantity: '10',
+      unitPrice: '100.50',
+      commission: '1.25',
+    });
+
+    const result = await post<CsvImportResult>(`/api/portfolios/${portfolio.id}/imports/csv`, {
+      csvText: csv,
+      mapping,
+    });
+    expect(result).toMatchObject({ imported: 4, skippedDuplicates: 0, rejected: 0 });
+
+    const ledger = await getJson<Ledger>(`/api/portfolios/${portfolio.id}/ledger`);
+    expect(ledger.positions).toHaveLength(1);
+    expect(ledger.positions[0]).toMatchObject({
+      assetId: asset.id,
+      quantity: '6',
+      realizedResult: '77',
+    });
+    expect(ledger.cash.find((entry) => entry.accountId === broker.id)).toMatchObject({
+      currency: 'EUR',
+      balance: '1473.25',
+    });
+    expect(ledger.cash.find((entry) => entry.accountId === bank.id)).toMatchObject({
+      currency: 'EUR',
+      balance: '500',
+    });
+
+    const history = await getJson<Transaction[]>(
+      `/api/portfolios/${portfolio.id}/transactions?limit=50`,
+    );
+    expect(history).toHaveLength(4);
+    expect(history.find((entry) => entry.type === 'BUY')).toMatchObject({
+      tradeDate: '2026-01-02',
+      quantity: '10',
+    });
+  });
+
+  it('reports invalid CSV rows with the reason and imports nothing', async () => {
+    const portfolio = await createPortfolio('CSV invalid rows');
+    const account = await createAccount(portfolio.id);
+
+    const csv = [
+      'date,type,asset,quantity,price,currency',
+      '31/02/2026,BUY,Missing,1,10,EUR',
+      '2026-01-01,BUY,Missing,1,10,EUR',
+      '2026-01-02,TRANSFER,Missing,1,10,EUR',
+    ].join('\n');
+    const mapping = {
+      tradeDate: 'date',
+      type: 'type',
+      asset: 'asset',
+      quantity: 'quantity',
+      unitPrice: 'price',
+      currency: 'currency',
+    };
+
+    const preview = await post<CsvImportPreview>(
+      `/api/portfolios/${portfolio.id}/imports/csv/preview`,
+      { csvText: csv, mapping, defaultAccountId: account.id },
+    );
+    expect(preview.validCount).toBe(0);
+    expect(preview.invalidCount).toBe(3);
+    expect(preview.rows[0]?.errors.join(' ')).toMatch(/Invalid date/u);
+    expect(preview.rows[1]?.errors.join(' ')).toMatch(/Unknown asset/u);
+    expect(preview.rows[2]?.errors.join(' ')).toMatch(/Unsupported transaction type/u);
+
+    const result = await post<CsvImportResult>(`/api/portfolios/${portfolio.id}/imports/csv`, {
+      csvText: csv,
+      mapping,
+      defaultAccountId: account.id,
+    });
+    expect(result).toMatchObject({ imported: 0, skippedDuplicates: 0, rejected: 3 });
+    expect(result.rows.map((row) => row.status)).toEqual(['rejected', 'rejected', 'rejected']);
+
+    const ledger = await getJson<Ledger>(`/api/portfolios/${portfolio.id}/ledger`);
+    expect(ledger.positions).toHaveLength(0);
+    expect(ledger.cash).toHaveLength(0);
+  });
+
+  it('prevents the same CSV batch from being imported twice', async () => {
+    const portfolio = await createPortfolio('CSV duplicates');
+    const account = await createAccount(portfolio.id);
+    const csv = ['date,type,amount,currency', '2026-02-01,DEPOSIT,100.00,EUR'].join('\n');
+    const mapping = {
+      tradeDate: 'date',
+      type: 'type',
+      grossAmount: 'amount',
+      currency: 'currency',
+    };
+
+    const first = await post<CsvImportResult>(`/api/portfolios/${portfolio.id}/imports/csv`, {
+      csvText: csv,
+      mapping,
+      defaultAccountId: account.id,
+    });
+    expect(first).toMatchObject({ imported: 1, skippedDuplicates: 0, rejected: 0 });
+
+    const second = await post<CsvImportResult>(`/api/portfolios/${portfolio.id}/imports/csv`, {
+      csvText: csv,
+      mapping,
+      defaultAccountId: account.id,
+    });
+    expect(second).toMatchObject({ imported: 0, skippedDuplicates: 1, rejected: 0 });
+
+    const preview = await post<CsvImportPreview>(
+      `/api/portfolios/${portfolio.id}/imports/csv/preview`,
+      { csvText: csv, mapping, defaultAccountId: account.id },
+    );
+    expect(preview.duplicateCount).toBe(1);
+    expect(preview.rows[0]?.duplicate).toBe(true);
+
+    const ledger = await getJson<Ledger>(`/api/portfolios/${portfolio.id}/ledger`);
+    expect(ledger.cash).toMatchObject([{ accountId: account.id, currency: 'EUR', balance: '100' }]);
   });
 });

@@ -18,6 +18,7 @@ import {
   type PortfolioEvolutionPoint,
 } from '../../shared/finance-contracts';
 import { api, type ApiResult } from '../api/client';
+import { CsvImportPanel } from '../components/CsvImportPanel';
 import { displayMoney } from '../format';
 
 interface DashboardPageProps {
@@ -2299,6 +2300,22 @@ export function DashboardPage({
             </button>
           </form>
         </section>
+
+        <CsvImportPanel
+          key={selectedId}
+          portfolioId={selectedId}
+          accounts={activeAccounts}
+          assets={assets}
+          disabled={!selectedId || archived || activeAccounts.length === 0}
+          onImported={async () => {
+            if (!selectedId) {
+              return;
+            }
+            await loadPortfolioData(selectedId);
+            setHistoryOffset(0);
+            setHistoryReload((value) => value + 1);
+          }}
+        />
 
         <section className="card card-wide section-gap" aria-labelledby="positions-title">
           <div className="card-heading">

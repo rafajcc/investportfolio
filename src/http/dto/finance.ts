@@ -228,6 +228,24 @@ export const upsertValuationSchema = z
     }
   });
 
+const csvDelimiter = z.enum([',', ';', '\t', '|']);
+const csvMapping = z.record(z.string().max(64), z.string().trim().min(1).max(200));
+
+export const csvPreviewSchema = z.object({
+  csvText: z
+    .string()
+    .min(1, 'CSV content is required.')
+    .max(2_000_000, 'CSV file is too large for a single import.'),
+  delimiter: csvDelimiter.optional(),
+  hasHeader: z.boolean().optional(),
+  mapping: csvMapping.optional(),
+  defaultAccountId: z.string().min(1).max(64).optional(),
+});
+
+export const csvImportSchema = csvPreviewSchema.extend({
+  excludeRows: z.array(z.number().int().min(1).max(1_000_000)).max(2_000).optional(),
+});
+
 export type CreatePortfolioDto = z.infer<typeof createPortfolioSchema>;
 export type UpdatePortfolioDto = z.infer<typeof updatePortfolioSchema>;
 export type CreateAccountDto = z.infer<typeof createAccountSchema>;
@@ -241,3 +259,5 @@ export type LedgerQueryDto = z.infer<typeof ledgerQuerySchema>;
 export type UpsertValuationDto = z.infer<typeof upsertValuationSchema>;
 export type UpsertFxRateDto = z.infer<typeof upsertFxRateSchema>;
 export type FxRateQueryDto = z.infer<typeof fxRateQuerySchema>;
+export type CsvPreviewDto = z.infer<typeof csvPreviewSchema>;
+export type CsvImportDto = z.infer<typeof csvImportSchema>;

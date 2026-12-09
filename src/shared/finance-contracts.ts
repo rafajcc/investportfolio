@@ -151,6 +151,96 @@ export interface NetWorthSummary {
   warnings: string[];
 }
 
+/** Fields a CSV column can be mapped to when importing transactions. */
+export const CSV_IMPORT_FIELDS = [
+  'tradeDate',
+  'settlementDate',
+  'type',
+  'asset',
+  'account',
+  'quantity',
+  'unitPrice',
+  'grossAmount',
+  'commission',
+  'taxes',
+  'withholdingTax',
+  'currency',
+  'fxRateToBase',
+  'fxRateDate',
+  'fxTargetCurrency',
+  'fxTargetAmount',
+  'fxRate',
+  'note',
+  'externalRef',
+] as const;
+
+export type CsvImportField = (typeof CSV_IMPORT_FIELDS)[number];
+
+export type CsvColumnMapping = Partial<Record<CsvImportField, string>>;
+
+export interface CsvTransactionDraft {
+  type: LedgerTransactionType;
+  tradeDate: string;
+  settlementDate: string | null;
+  accountId: string;
+  assetId: string | null;
+  quantity: string | null;
+  unitPrice: string | null;
+  grossAmount: string | null;
+  commission: string | null;
+  taxes: string | null;
+  withholdingTax: string | null;
+  currency: string;
+  fxRateToBase: string | null;
+  fxRateDate: string | null;
+  fxTargetCurrency: string | null;
+  fxTargetAmount: string | null;
+  fxRate: string | null;
+  note: string | null;
+  externalRef: string | null;
+}
+
+export interface CsvPreviewRow {
+  rowNumber: number;
+  values: Partial<Record<CsvImportField, string>>;
+  draft: CsvTransactionDraft | null;
+  valid: boolean;
+  duplicate: boolean;
+  errors: string[];
+}
+
+export interface CsvImportPreview {
+  delimiter: ',' | ';' | '\t' | '|';
+  hasHeader: boolean;
+  headers: string[];
+  sampleRows: string[][];
+  suggestedMapping: CsvColumnMapping;
+  mapping: CsvColumnMapping;
+  rowCount: number;
+  validCount: number;
+  invalidCount: number;
+  duplicateCount: number;
+  rows: CsvPreviewRow[];
+  warnings: string[];
+}
+
+export type CsvImportRowStatus = 'imported' | 'duplicate' | 'rejected' | 'excluded';
+
+export interface CsvImportRowResult {
+  rowNumber: number;
+  status: CsvImportRowStatus;
+  message: string | null;
+  transactionId: string | null;
+}
+
+export interface CsvImportResult {
+  imported: number;
+  skippedDuplicates: number;
+  rejected: number;
+  excluded: number;
+  rows: CsvImportRowResult[];
+}
+
 /**
  * Derived, base-currency dividend totals. Gross, withholding, taxes and
  * commission come from the recorded dividend components; net is the actual cash
