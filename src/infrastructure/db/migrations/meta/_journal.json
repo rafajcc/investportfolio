@@ -36,6 +36,13 @@
       "when": 1796722227734,
       "tag": "0004_omniscient_scarecrow",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796817447996,
+      "tag": "0005_nosy_hedge_knight",
+      "breakpoints": true
     }
   ]
 }

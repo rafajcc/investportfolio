@@ -19,6 +19,7 @@ import {
 } from '../../shared/finance-contracts';
 import { api, type ApiResult } from '../api/client';
 import { CsvImportPanel } from '../components/CsvImportPanel';
+import { MarketDataPanel } from '../components/MarketDataPanel';
 import { displayMoney } from '../format';
 
 interface DashboardPageProps {
@@ -1467,6 +1468,17 @@ export function DashboardPage({
             </form>
           </section>
         </div>
+
+        <MarketDataPanel
+          key={selectedId}
+          portfolioId={selectedId}
+          disabled={!selectedId || archived}
+          onApplied={async () => {
+            if (selectedId) {
+              await loadPortfolioData(selectedId);
+            }
+          }}
+        />
 
         {netWorth ? (
           <section className="card card-wide section-gap" aria-labelledby="net-worth-title">

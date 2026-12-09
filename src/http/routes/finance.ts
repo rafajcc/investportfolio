@@ -13,8 +13,11 @@ import {
   csvImportSchema,
   csvPreviewSchema,
   asOfQuerySchema,
+  applyMarketQuoteSchema,
   fxRateQuerySchema,
   ledgerQuerySchema,
+  marketDividendQuerySchema,
+  marketHistoryQuerySchema,
   transactionQuerySchema,
   updateAccountSchema,
   updateAssetSchema,
@@ -43,6 +46,15 @@ import { getFxRates, upsertFxRate } from '../../application/fx-rate-service';
 import { getDividendSummary } from '../../application/dividend-service';
 import { getNetWorthSummary } from '../../application/net-worth-service';
 import { importCsvTransactions, previewCsvImport } from '../../application/csv-import-service';
+import {
+  applyMarketQuote,
+  getMarketDataOverview,
+  getMarketHistory,
+  refreshMarketData,
+  refreshMarketDividends,
+  refreshMarketFx,
+} from '../../application/market-data-service';
+import { createMarketDataProviders } from '../../infrastructure/market/providers';
 import type { PortfolioDetail } from '../../shared/finance-contracts';
 
 export const financeRoutes = new Hono<AppEnv>();
@@ -253,5 +265,82 @@ financeRoutes.post('/portfolios/:portfolioId/fx-rates', async (c) => {
   return c.json(
     await upsertFxRate(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
     201,
+  );
+});
+
+financeRoutes.get('/portfolios/:portfolioId/market-data', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  return c.json(await getMarketDataOverview(db, c.get('user').id, portfolioId, c.env));
+});
+
+financeRoutes.post('/portfolios/:portfolioId/market-data/refresh', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  return c.json(
+    await refreshMarketData(
+      db,
+      c.get('user').id,
+      portfolioId,
+      createMarketDataProviders(c.env),
+      new Date().toISOString(),
+    ),
+  );
+});
+
+financeRoutes.get('/portfolios/:portfolioId/market-data/assets/:assetId/history', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const assetId = requireParam(c, 'assetId');
+  const query = parseQuery(c, marketHistoryQuerySchema);
+  return c.json(
+    await getMarketHistory(
+      db,
+      c.get('user').id,
+      portfolioId,
+      assetId,
+      query,
+      createMarketDataProviders(c.env),
+      new Date().toISOString(),
+    ),
+  );
+});
+
+financeRoutes.post('/portfolios/:portfolioId/market-data/quotes/apply', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const input = await parseBody(c, applyMarketQuoteSchema);
+  return c.json(
+    await applyMarketQuote(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
+  );
+});
+
+financeRoutes.post('/portfolios/:portfolioId/market-data/fx/refresh', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  return c.json(
+    await refreshMarketFx(
+      db,
+      c.get('user').id,
+      portfolioId,
+      createMarketDataProviders(c.env),
+      new Date().toISOString(),
+    ),
+  );
+});
+
+financeRoutes.post('/portfolios/:portfolioId/market-data/dividends/refresh', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const query = parseQuery(c, marketDividendQuerySchema);
+  return c.json(
+    await refreshMarketDividends(
+      db,
+      c.get('user').id,
+      portfolioId,
+      query,
+      createMarketDataProviders(c.env),
+      new Date().toISOString(),
+    ),
   );
 });

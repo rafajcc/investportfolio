@@ -119,10 +119,10 @@ a provider that needs a card is not admissible.
 | OpenFIGI                                | Instrument identity     | Free; optional key raises throughput  | No    | Free mapping; no resale                                                 | **Approved**                    |
 | SEC EDGAR                               | US filings/fundamentals | 10 req/s; declared User-Agent         | No    | Public filing data; fair-access policy                                  | **Approved (US only)**          |
 | CoinGecko Demo                          | Crypto                  | 10k calls/month, 100/min, 1 y history | No    | Attribution required; Demo for personal/testing; commercial needs paid  | **Conditional (crypto only)**   |
-| Twelve Data Basic                       | EOD equities/ETFs       | 8 credits/min, 800/day                | No    | Personal/internal use; not licensed for commercial use; limited markets | **Conditional**                 |
+| Twelve Data Basic                       | EOD equities/ETFs       | 8 credits/min, 800/day                | No    | Personal/internal use; not licensed for commercial use; limited markets | **Approved (EOD history)**      |
 | EODHD Free                              | Global EOD secondary    | 20 calls/day, 1 y history             | No    | Personal use; no fundamentals/intraday                                  | **Conditional (backfill only)** |
 | Alpha Vantage                           | Diagnostic              | 25 req/day                            | No    | Personal use                                                            | **Rejected as primary**         |
-| Finnhub                                 | Quote diagnostic        | 60 calls/min                          | No    | Historical candles premium; personal use                                | **Rejected for history**        |
+| Finnhub                                 | Quotes, P/E, dividends  | 60 calls/min                          | No    | Historical candles premium; personal use                                | **Approved (no history)**       |
 | Financial Modeling Prep                 | Diagnostic              | 250 calls/day                         | No    | Basic is testing-oriented; licence restrictions                         | **Rejected as primary**         |
 | Marketstack                             | Diagnostic              | 100 req/month, 1 y                    | No    | Non-commercial                                                          | **Rejected (quota too small)**  |
 | Stooq                                   | Experimental            | Unverified; CSV gated since ~Mar 2026 | No    | Automated access unclear                                                | **Disabled by default**         |
@@ -230,12 +230,12 @@ conditional provider is unavailable.
 
 ### 5.9 Finnhub — free tier
 
-| Field       | Value                                                                                  |
-| ----------- | -------------------------------------------------------------------------------------- |
-| Free limits | 60 calls/minute                                                                        |
-| Coverage    | Real-time quotes, basic financials, insider transactions, SEC filings                  |
-| Limitations | **Historical candles and standardised financial statements are premium**; personal use |
-| Role        | Optional quote fallback for US symbols; not for history                                |
+| Field       | Value                                                                                   |
+| ----------- | --------------------------------------------------------------------------------------- |
+| Free limits | 60 calls/minute                                                                         |
+| Coverage    | Real-time quotes, basic financials, dividends, insider transactions, SEC filings        |
+| Limitations | **Historical candles and standardised financial statements are premium**; personal use  |
+| Role        | **Approved for quotes, P/E/52-week metrics and announced dividends; never for history** |
 
 ### 5.10 Financial Modeling Prep — Basic
 
@@ -378,3 +378,71 @@ If no provider covers the instrument, the UI switches to **manual mode** without
    1-year limits.
 4. **Daily refresh time:** recommended 06:15 UTC (after European and US closes in most seasons);
    revisit per exchange calendar.
+
+## 12. Phase 4 implementation notes
+
+Phase 4 implements the smallest useful slice of the strategy above. The core ledger and manual
+valuations remain usable with no provider configured.
+
+### 12.1 Providers actually wired
+
+| Provider    | Used for                              | Key                              | Notes                                                                    |
+| ----------- | ------------------------------------- | -------------------------------- | ------------------------------------------------------------------------ |
+| Frankfurter | Current FX reference rates            | None                             | Always enabled. Central-bank mirror, not a traded quote.                 |
+| Finnhub     | Quotes, P/E, 52-week range, dividends | `FINNHUB_API_KEY` (optional)     | Free tier; history is premium, so it is **not** used for history.        |
+| Twelve Data | EOD history, fallback quotes          | `TWELVE_DATA_API_KEY` (optional) | Basic free plan; limited markets and 800 credits/day. History is cached. |
+
+SEC EDGAR, OpenFIGI, CoinGecko and EODHD remain documented but are not implemented in Phase 4. There
+was no concrete need for instrument mapping, US filings, crypto or backfill in this phase, and every
+extra provider adds quota and licensing surface.
+
+### 12.2 Configuration
+
+```bash
+# Local development: add to .dev.vars (never commit it)
+FINNHUB_API_KEY=...
+TWELVE_DATA_API_KEY=...
+# Optional: request timeout in milliseconds (default 8000)
+MARKET_DATA_TIMEOUT_MS=8000
+
+# Production: Cloudflare secrets
+wrangler secret put FINNHUB_API_KEY
+wrangler secret put TWELVE_DATA_API_KEY
+```
+
+Missing keys disable the corresponding provider; the UI explains what is unavailable and manual
+valuations stay available. No secret is ever bundled into the client.
+
+### 12.3 Behaviour
+
+- Latest quotes live in `market_quotes`, history in `asset_prices`, fundamentals in
+  `asset_fundamentals`, announced dividends in `market_dividends` and observed FX in
+  `market_fx_rates`. None of these tables is the ledger.
+- `asset_valuations.source` distinguishes `manual` from `market`. A market quote is copied into a
+  valuation only through the explicit **Apply as valuation** action.
+- Applying a quote that would replace an existing **manual** valuation on the same date returns
+  HTTP 409 unless the user confirms; the confirmation is an explicit request field.
+- Provider FX never overwrites manual FX. When a market quote is applied, the latest manual
+  `fx_rates` row takes precedence; otherwise the latest cached market FX rate is used.
+- Announced dividends are never posted to the ledger and never create cash movements. Received
+  dividends continue to be derived from `DIVIDEND` transactions.
+- Refreshes are on demand, bounded by the number of active assets with a ticker, and report per-asset
+  failures. History requests return cached bars first and only call the provider when `refresh=true`.
+- Endpoints: `GET /api/portfolios/:id/market-data`,
+  `POST /api/portfolios/:id/market-data/refresh`,
+  `GET /api/portfolios/:id/market-data/assets/:assetId/history`,
+  `POST /api/portfolios/:id/market-data/quotes/apply`,
+  `POST /api/portfolios/:id/market-data/fx/refresh`,
+  `POST /api/portfolios/:id/market-data/dividends/refresh`.
+
+### 12.4 Known limitations (free tiers)
+
+- Twelve Data Basic does not guarantee European exchange coverage; an asset outside its free market
+  set simply reports a provider error and keeps its manual valuation.
+- Finnhub's free quote coverage varies by symbol; historical candles are premium.
+- Pan-European fundamentals and dividends are not realistically available for free. P/E is often
+  `null`; the UI shows it as unavailable rather than inventing a value.
+- Frankfurter rates are reference rates, not executable market quotes. They are labelled as delayed
+  or last available.
+- No scheduled background refresh is added. A future phase can add a bounded cron job without
+  changing these tables or rules.

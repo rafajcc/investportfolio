@@ -18,4 +18,9 @@ interface Env {
   AUTH_USER_NAME?: string;
   AUTH_SESSION_TTL_SECONDS?: string;
   AUTH_IP_HASH_KEY?: string;
+
+  /** Optional market-data keys. Missing keys simply disable that provider. */
+  TWELVE_DATA_API_KEY?: string;
+  FINNHUB_API_KEY?: string;
+  MARKET_DATA_TIMEOUT_MS?: string;
 }

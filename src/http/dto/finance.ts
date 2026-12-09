@@ -231,6 +231,28 @@ export const upsertValuationSchema = z
 const csvDelimiter = z.enum([',', ';', '\t', '|']);
 const csvMapping = z.record(z.string().max(64), z.string().trim().min(1).max(200));
 
+const booleanQuery = z
+  .union([z.boolean(), z.enum(['true', 'false'])])
+  .transform((value) => value === true || value === 'true')
+  .optional();
+
+export const marketHistoryQuerySchema = z.object({
+  from: dateString.optional(),
+  to: dateString.optional(),
+  refresh: booleanQuery,
+});
+
+export const marketDividendQuerySchema = z.object({
+  from: dateString.optional(),
+  to: dateString.optional(),
+});
+
+export const applyMarketQuoteSchema = z.object({
+  assetId: z.string().min(1).max(64),
+  source: z.string().trim().min(1).max(64).optional(),
+  allowManualOverwrite: z.boolean().optional(),
+});
+
 export const csvPreviewSchema = z.object({
   csvText: z
     .string()
@@ -261,3 +283,6 @@ export type UpsertFxRateDto = z.infer<typeof upsertFxRateSchema>;
 export type FxRateQueryDto = z.infer<typeof fxRateQuerySchema>;
 export type CsvPreviewDto = z.infer<typeof csvPreviewSchema>;
 export type CsvImportDto = z.infer<typeof csvImportSchema>;
+export type MarketHistoryQueryDto = z.infer<typeof marketHistoryQuerySchema>;
+export type MarketDividendQueryDto = z.infer<typeof marketDividendQuerySchema>;
+export type ApplyMarketQuoteDto = z.infer<typeof applyMarketQuoteSchema>;

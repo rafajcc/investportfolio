@@ -206,6 +206,10 @@ export const assetValuations = sqliteTable(
     totalValue: text('total_value'),
     currency: text('currency').notNull(),
     fxRateToBase: text('fx_rate_to_base').notNull().default('1'),
+    /** `manual` is a user assertion; `market` came from an explicit price apply. */
+    source: text('source', { enum: ['manual', 'market'] })
+      .notNull()
+      .default('manual'),
     note: text('note'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -218,6 +222,7 @@ export const assetValuations = sqliteTable(
     ),
     index('idx_valuations_portfolio_date').on(table.portfolioId, table.valuationDate),
     check('asset_valuations_kind_check', sql`${table.valuationKind} in ('unit', 'total')`),
+    check('asset_valuations_source_check', sql`${table.source} in ('manual', 'market')`),
     check(
       'asset_valuations_value_check',
       sql`(
@@ -268,6 +273,166 @@ export const fxRates = sqliteTable(
 );
 
 /**
+ * Latest observed quote per asset and provider. Quotes are market data, not
+ * ledger rows: applying one to a valuation is always an explicit user action.
+ */
+export const marketQuotes = sqliteTable(
+  'market_quotes',
+  {
+    id: text('id').primaryKey(),
+    assetId: text('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    price: text('price').notNull(),
+    currency: text('currency').notNull(),
+    asOf: text('as_of').notNull(),
+    fetchedAt: text('fetched_at').notNull(),
+    quality: text('quality').notNull(),
+    previousClose: text('previous_close'),
+    change: text('change'),
+    changePercent: text('change_percent'),
+    week52Low: text('week52_low'),
+    week52High: text('week52_high'),
+    marketState: text('market_state'),
+    note: text('note'),
+  },
+  (table) => [
+    uniqueIndex('market_quotes_asset_source_unique').on(table.assetId, table.source),
+    index('idx_market_quotes_asset').on(table.assetId, table.fetchedAt),
+  ],
+);
+
+/** Historical end-of-day bars. Past dates are cached and only refetched explicitly. */
+export const assetPrices = sqliteTable(
+  'asset_prices',
+  {
+    id: text('id').primaryKey(),
+    assetId: text('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    priceDate: text('price_date').notNull(),
+    open: text('open'),
+    high: text('high'),
+    low: text('low'),
+    close: text('close').notNull(),
+    adjustedClose: text('adjusted_close'),
+    volume: text('volume'),
+    currency: text('currency').notNull(),
+    fetchedAt: text('fetched_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('asset_prices_asset_source_date_unique').on(
+      table.assetId,
+      table.source,
+      table.priceDate,
+    ),
+    index('idx_asset_prices_asset_date').on(table.assetId, table.priceDate),
+  ],
+);
+
+/** Latest fundamental snapshot per asset and provider. Missing values stay null. */
+export const assetFundamentals = sqliteTable(
+  'asset_fundamentals',
+  {
+    id: text('id').primaryKey(),
+    assetId: text('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    asOf: text('as_of').notNull(),
+    fetchedAt: text('fetched_at').notNull(),
+    currency: text('currency').notNull(),
+    peRatio: text('pe_ratio'),
+    week52Low: text('week52_low'),
+    week52High: text('week52_high'),
+    previousClose: text('previous_close'),
+    change: text('change'),
+    changePercent: text('change_percent'),
+    marketCap: text('market_cap'),
+    eps: text('eps'),
+    note: text('note'),
+  },
+  (table) => [
+    uniqueIndex('asset_fundamentals_asset_source_unique').on(table.assetId, table.source),
+    index('idx_asset_fundamentals_asset').on(table.assetId),
+  ],
+);
+
+/**
+ * Market-provided dividend announcements. This table is deliberately separate
+ * from the ledger: it can never create cash or a DIVIDEND transaction.
+ */
+export const marketDividends = sqliteTable(
+  'market_dividends',
+  {
+    id: text('id').primaryKey(),
+    assetId: text('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    exDate: text('ex_date'),
+    payDate: text('pay_date'),
+    amount: text('amount').notNull(),
+    currency: text('currency').notNull(),
+    frequency: text('frequency'),
+    status: text('status', { enum: ['announced', 'expected'] })
+      .notNull()
+      .default('announced'),
+    fetchedAt: text('fetched_at').notNull(),
+    note: text('note'),
+  },
+  (table) => [
+    uniqueIndex('market_dividends_asset_source_ex_unique').on(
+      table.assetId,
+      table.source,
+      table.exDate,
+    ),
+    index('idx_market_dividends_asset').on(table.assetId, table.exDate),
+    check('market_dividends_status_check', sql`${table.status} in ('announced', 'expected')`),
+  ],
+);
+
+/**
+ * Observed FX rates. They live in a separate table from user-entered `fx_rates`
+ * so a provider refresh can never overwrite manual data.
+ */
+export const marketFxRates = sqliteTable(
+  'market_fx_rates',
+  {
+    id: text('id').primaryKey(),
+    portfolioId: text('portfolio_id')
+      .notNull()
+      .references(() => portfolios.id, { onDelete: 'cascade' }),
+    fromCurrency: text('from_currency').notNull(),
+    toCurrency: text('to_currency').notNull(),
+    rate: text('rate').notNull(),
+    rateDate: text('rate_date').notNull(),
+    source: text('source').notNull(),
+    quality: text('quality').notNull(),
+    fetchedAt: text('fetched_at').notNull(),
+    note: text('note'),
+  },
+  (table) => [
+    uniqueIndex('market_fx_rates_unique').on(
+      table.portfolioId,
+      table.fromCurrency,
+      table.toCurrency,
+      table.rateDate,
+      table.source,
+    ),
+    index('idx_market_fx_rates_pair_date').on(
+      table.portfolioId,
+      table.fromCurrency,
+      table.toCurrency,
+      table.rateDate,
+    ),
+    check('market_fx_rates_currency_check', sql`${table.fromCurrency} <> ${table.toCurrency}`),
+  ],
+);
+
+/**
  * Append-only audit trail for financial writes. It stores identifiers and a
  * non-sensitive metadata payload, never amounts or secrets.
  */
@@ -297,5 +462,15 @@ export type AssetValuationRow = typeof assetValuations.$inferSelect;
 export type NewAssetValuationRow = typeof assetValuations.$inferInsert;
 export type FxRateRow = typeof fxRates.$inferSelect;
 export type NewFxRateRow = typeof fxRates.$inferInsert;
+export type MarketQuoteRow = typeof marketQuotes.$inferSelect;
+export type NewMarketQuoteRow = typeof marketQuotes.$inferInsert;
+export type AssetPriceRow = typeof assetPrices.$inferSelect;
+export type NewAssetPriceRow = typeof assetPrices.$inferInsert;
+export type AssetFundamentalRow = typeof assetFundamentals.$inferSelect;
+export type NewAssetFundamentalRow = typeof assetFundamentals.$inferInsert;
+export type MarketDividendRow = typeof marketDividends.$inferSelect;
+export type NewMarketDividendRow = typeof marketDividends.$inferInsert;
+export type MarketFxRateRow = typeof marketFxRates.$inferSelect;
+export type NewMarketFxRateRow = typeof marketFxRates.$inferInsert;
 export type AuditLogRow = typeof auditLog.$inferSelect;
 export type NewAuditLogRow = typeof auditLog.$inferInsert;

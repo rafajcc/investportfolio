@@ -6,6 +6,7 @@ import type {
   SessionResponse,
 } from '../../shared/contracts';
 import type {
+  ApplyMarketQuoteResult,
   Asset,
   AssetValuation,
   CsvImportPreview,
@@ -15,6 +16,11 @@ import type {
   FxRate,
   LedgerSnapshot,
   LedgerTransaction,
+  MarketDataOverview,
+  MarketDividendRefreshResult,
+  MarketFxRefreshResult,
+  MarketHistoryResult,
+  MarketRefreshResult,
   NetWorthSummary,
   Portfolio,
   PortfolioDetail,
@@ -315,4 +321,51 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  marketData: (portfolioId: string) =>
+    request<MarketDataOverview>(`/api/portfolios/${encodeURIComponent(portfolioId)}/market-data`),
+
+  refreshMarketData: (portfolioId: string) =>
+    request<MarketRefreshResult>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/market-data/refresh`,
+      { method: 'POST' },
+    ),
+
+  refreshMarketFx: (portfolioId: string) =>
+    request<MarketFxRefreshResult>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/market-data/fx/refresh`,
+      { method: 'POST' },
+    ),
+
+  refreshMarketDividends: (portfolioId: string) =>
+    request<MarketDividendRefreshResult>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/market-data/dividends/refresh`,
+      { method: 'POST' },
+    ),
+
+  marketHistory: (
+    portfolioId: string,
+    assetId: string,
+    query: { from?: string; to?: string; refresh?: boolean } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (query.from) params.set('from', query.from);
+    if (query.to) params.set('to', query.to);
+    if (query.refresh) params.set('refresh', 'true');
+    const suffix = params.toString();
+    return request<MarketHistoryResult>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/market-data/assets/${encodeURIComponent(
+        assetId,
+      )}/history${suffix ? `?${suffix}` : ''}`,
+    );
+  },
+
+  applyMarketQuote: (
+    portfolioId: string,
+    body: { assetId: string; source?: string; allowManualOverwrite?: boolean },
+  ) =>
+    request<ApplyMarketQuoteResult>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/market-data/quotes/apply`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
 };

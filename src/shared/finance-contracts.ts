@@ -74,6 +74,9 @@ export interface Asset {
 
 export type ValuationKind = 'unit' | 'total';
 
+/** Where a valuation came from. Manual assertions are never overwritten silently. */
+export type ValuationSource = 'manual' | 'market';
+
 export interface AssetValuation {
   id: string;
   portfolioId: string;
@@ -85,6 +88,7 @@ export interface AssetValuation {
   totalValue: string | null;
   currency: string;
   fxRateToBase: string;
+  source: ValuationSource;
   note: string | null;
   createdAt: string;
   updatedAt: string;
@@ -443,4 +447,169 @@ export interface LedgerSnapshot {
 export interface PortfolioDetail {
   portfolio: Portfolio;
   accounts: FinancialAccount[];
+}
+
+/** How fresh or trustworthy a market-data point is. */
+export type MarketDataQuality = 'live' | 'delayed' | 'last_available' | 'stale' | 'unavailable';
+
+export interface MarketQuote {
+  id: string;
+  assetId: string;
+  source: string;
+  price: string;
+  currency: string;
+  asOf: string;
+  fetchedAt: string;
+  quality: MarketDataQuality;
+  previousClose: string | null;
+  change: string | null;
+  changePercent: string | null;
+  week52Low: string | null;
+  week52High: string | null;
+  marketState: string | null;
+  note: string | null;
+}
+
+export interface MarketPriceBar {
+  assetId: string;
+  source: string;
+  priceDate: string;
+  open: string | null;
+  high: string | null;
+  low: string | null;
+  close: string;
+  adjustedClose: string | null;
+  volume: string | null;
+  currency: string;
+  fetchedAt: string;
+}
+
+export interface MarketFundamental {
+  assetId: string;
+  source: string;
+  asOf: string;
+  fetchedAt: string;
+  currency: string;
+  peRatio: string | null;
+  week52Low: string | null;
+  week52High: string | null;
+  previousClose: string | null;
+  change: string | null;
+  changePercent: string | null;
+  marketCap: string | null;
+  eps: string | null;
+  note: string | null;
+}
+
+/**
+ * A dividend announced by a market provider. This is never a received dividend
+ * and never becomes a ledger transaction; received dividends remain projections
+ * over DIVIDEND ledger rows.
+ */
+export interface MarketDividend {
+  id: string;
+  assetId: string;
+  source: string;
+  exDate: string | null;
+  payDate: string | null;
+  amount: string;
+  currency: string;
+  frequency: string | null;
+  status: 'announced' | 'expected';
+  fetchedAt: string;
+  note: string | null;
+}
+
+export interface MarketFxRate {
+  id: string;
+  portfolioId: string;
+  fromCurrency: string;
+  toCurrency: string;
+  rate: string;
+  rateDate: string;
+  source: string;
+  quality: MarketDataQuality;
+  fetchedAt: string;
+  note: string | null;
+}
+
+export interface MarketProviderStatus {
+  id: string;
+  configured: boolean;
+  requiresKey: boolean;
+  quotes: boolean;
+  history: boolean;
+  fundamentals: boolean;
+  fx: boolean;
+  dividends: boolean;
+  attribution: string | null;
+  licence: string;
+  note: string;
+}
+
+export interface MarketAssetView {
+  assetId: string;
+  assetName: string;
+  assetType: AssetType;
+  ticker: string | null;
+  isin: string | null;
+  quoteCurrency: string;
+  quote: MarketQuote | null;
+  fundamentals: MarketFundamental | null;
+  dividends: MarketDividend[];
+  missingReason: string | null;
+}
+
+export interface MarketDataOverview {
+  asOf: string;
+  providers: MarketProviderStatus[];
+  assets: MarketAssetView[];
+  fxRates: MarketFxRate[];
+  warnings: string[];
+}
+
+export interface MarketRefreshItem {
+  assetId: string | null;
+  status: 'ok' | 'skipped' | 'error';
+  message: string | null;
+}
+
+export interface MarketRefreshResult {
+  provider: string | null;
+  fetched: number;
+  skipped: number;
+  failed: number;
+  items: MarketRefreshItem[];
+  warnings: string[];
+}
+
+export interface MarketHistoryResult {
+  assetId: string;
+  source: string | null;
+  cached: boolean;
+  bars: MarketPriceBar[];
+  warnings: string[];
+}
+
+export interface MarketFxRefreshResult {
+  provider: string | null;
+  fetched: number;
+  failed: number;
+  rates: MarketFxRate[];
+  warnings: string[];
+}
+
+export interface MarketDividendRefreshResult {
+  provider: string | null;
+  fetched: number;
+  failed: number;
+  dividends: MarketDividend[];
+  warnings: string[];
+}
+
+export interface ApplyMarketQuoteResult {
+  quote: MarketQuote;
+  valuation: AssetValuation;
+  fxRateToBase: string;
+  warnings: string[];
 }

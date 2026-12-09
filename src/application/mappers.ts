@@ -83,6 +83,7 @@ export function toValuation(row: AssetValuationRow, assetName: string | null): A
     totalValue: row.totalValue,
     currency: row.currency,
     fxRateToBase: row.fxRateToBase,
+    source: row.source,
     note: row.note,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -123,7 +124,7 @@ export function latestValuationsByAsset(
       currency: row.currency,
       fxRateToBase: row.fxRateToBase,
       asOf: row.valuationDate,
-      source: 'manual',
+      source: row.source,
     };
   }
   return valuations;

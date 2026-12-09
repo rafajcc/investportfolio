@@ -13,7 +13,7 @@ import {
   updateValuation,
 } from '../infrastructure/db/repositories/finance-repository';
 import type { NewAuditLogRow } from '../infrastructure/db/schema';
-import type { AssetValuation, ValuationKind } from '../shared/finance-contracts';
+import type { AssetValuation, ValuationKind, ValuationSource } from '../shared/finance-contracts';
 import { requireOwnedPortfolio } from './access';
 import { toValuation } from './mappers';
 
@@ -26,6 +26,13 @@ export interface UpsertValuationInput {
   currency?: string;
   fxRateToBase?: string | null;
   note?: string | null;
+}
+
+export interface UpsertValuationOptions {
+  /** Internal provenance. The public manual endpoint always uses `manual`. */
+  source?: ValuationSource;
+  /** Required before a market quote may replace a manual assertion on the same date. */
+  allowManualOverwrite?: boolean;
 }
 
 function optionalText(value: string | null | undefined): string | null {
@@ -48,12 +55,15 @@ export async function upsertValuation(
   portfolioId: string,
   input: UpsertValuationInput,
   nowIso: string,
+  options: UpsertValuationOptions = {},
 ): Promise<AssetValuation> {
   const portfolio = await requireOwnedPortfolio(db, portfolioId, userId);
   const asset = await getAsset(db, input.assetId);
   if (!asset) {
     throw new DomainError('NOT_FOUND', 'Asset not found.');
   }
+
+  const source: ValuationSource = options.source ?? 'manual';
 
   const valuationDate = assertIsoDate(input.valuationDate, 'valuation date');
   const currency = assertCurrency(
@@ -118,6 +128,17 @@ export async function upsertValuation(
   }
 
   const existing = await getValuation(db, portfolioId, asset.id, valuationDate);
+  if (
+    existing &&
+    source === 'market' &&
+    existing.source === 'manual' &&
+    !options.allowManualOverwrite
+  ) {
+    throw new DomainError(
+      'CONFLICT',
+      'A manual valuation already exists for this date. Confirm overwriting it before applying a market price.',
+    );
+  }
   const rowId = existing?.id ?? newId();
   const audit: NewAuditLogRow = {
     id: newId(),
@@ -125,7 +146,7 @@ export async function upsertValuation(
     action: existing ? 'valuation.update' : 'valuation.create',
     entityType: 'asset_valuation',
     entityId: rowId,
-    metadata: JSON.stringify({ portfolioId, assetId: asset.id, valuationKind }),
+    metadata: JSON.stringify({ portfolioId, assetId: asset.id, valuationKind, source }),
     createdAt: nowIso,
   };
 
@@ -139,6 +160,7 @@ export async function upsertValuation(
           totalValue,
           currency,
           fxRateToBase,
+          source,
           note: optionalText(input.note),
           updatedAt: nowIso,
         },
@@ -156,6 +178,7 @@ export async function upsertValuation(
           totalValue,
           currency,
           fxRateToBase,
+          source,
           note: optionalText(input.note),
           createdAt: nowIso,
           updatedAt: nowIso,

@@ -8,3 +8,7 @@ AUTH_SESSION_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY
 AUTH_USER_EMAIL=owner@example.com
 AUTH_USER_NAME=Local Owner
 AUTH_SESSION_TTL_SECONDS=2592000
+# Optional market data (free tiers; no card required). Leave blank to disable.
+FINNHUB_API_KEY=
+TWELVE_DATA_API_KEY=
+MARKET_DATA_TIMEOUT_MS=8000
