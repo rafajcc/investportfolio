@@ -165,6 +165,10 @@ export const ledgerQuerySchema = z.object({
   groupBy: z.enum(['portfolio', 'account']).optional(),
 });
 
+export const asOfQuerySchema = z.object({
+  asOf: dateString.optional(),
+});
+
 export const upsertFxRateSchema = z.object({
   fromCurrency: currency,
   toCurrency: currency,

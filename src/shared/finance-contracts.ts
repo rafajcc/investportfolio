@@ -100,6 +100,58 @@ export interface PortfolioEvolutionPoint {
 }
 
 /**
+ * The three top-level wealth buckets the dashboard must keep distinct. Detailed
+ * asset types remain available on each component and in the byAssetType groups.
+ */
+export type WealthCategory = 'listed_investment' | 'cash_and_bank' | 'manual_asset';
+
+export interface NetWorthComponent {
+  id: string;
+  source: 'position' | 'cash' | 'valuation';
+  category: WealthCategory;
+  assetId: string | null;
+  assetName: string | null;
+  assetType: AssetType | null;
+  accountId: string | null;
+  accountName: string | null;
+  institution: string | null;
+  currency: string;
+  quantity: string | null;
+  unitPrice: string | null;
+  valuationKind: ValuationKind | null;
+  valuationDate: string | null;
+  /** Value in the component currency; null when no valuation exists. */
+  value: string | null;
+  /** Value converted with the stored historical rate; null when unpriced. */
+  baseValue: string | null;
+  priced: boolean;
+  stale: boolean;
+  note: string | null;
+}
+
+export interface NetWorthGroup {
+  key: string;
+  label: string;
+  baseValue: string;
+  pricedCount: number;
+  unpricedCount: number;
+}
+
+export interface NetWorthSummary {
+  baseCurrency: string;
+  asOf: string;
+  totalBaseValue: string;
+  pricedCount: number;
+  unpricedCount: number;
+  byCategory: NetWorthGroup[];
+  byAssetType: NetWorthGroup[];
+  byAccount: NetWorthGroup[];
+  byCurrency: NetWorthGroup[];
+  components: NetWorthComponent[];
+  warnings: string[];
+}
+
+/**
  * Derived, base-currency dividend totals. Gross, withholding, taxes and
  * commission come from the recorded dividend components; net is the actual cash
  * received including append-only corrections. A cash-only correction adjusts net

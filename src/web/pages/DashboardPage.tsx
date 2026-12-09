@@ -12,6 +12,7 @@ import {
   type LedgerSnapshot,
   type LedgerTransaction,
   type LedgerTransactionType,
+  type NetWorthSummary,
   type Portfolio,
   type PortfolioDetail,
   type PortfolioEvolutionPoint,
@@ -119,6 +120,7 @@ export function DashboardPage({
   const [valuations, setValuations] = useState<AssetValuation[]>([]);
   const [evolution, setEvolution] = useState<PortfolioEvolutionPoint[]>([]);
   const [dividends, setDividends] = useState<DividendSummary | null>(null);
+  const [netWorth, setNetWorth] = useState<NetWorthSummary | null>(null);
   const [fxRates, setFxRates] = useState<FxRate[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
@@ -137,6 +139,12 @@ export function DashboardPage({
     institution: '',
     accountType: 'broker' as AccountType,
     currency: 'EUR',
+  });
+  const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
+  const [assetEditForm, setAssetEditForm] = useState({
+    name: '',
+    assetType: 'stock',
+    isManualValuation: false,
   });
 
   const [portfolioForm, setPortfolioForm] = useState({ name: '', baseCurrency: 'EUR' });
@@ -232,6 +240,7 @@ export function DashboardPage({
         fxResult,
         evolutionResult,
         dividendResult,
+        netWorthResult,
       ] = await Promise.all([
         api.portfolio(portfolioId),
         api.ledger(portfolioId),
@@ -239,6 +248,7 @@ export function DashboardPage({
         api.fxRates(portfolioId),
         api.evolution(portfolioId),
         api.dividends(portfolioId),
+        api.netWorth(portfolioId),
       ]);
 
       const detailData = await finish(detailResult);
@@ -247,6 +257,7 @@ export function DashboardPage({
       const fxData = await finish(fxResult);
       const evolutionData = await finish(evolutionResult);
       const dividendData = await finish(dividendResult);
+      const netWorthData = await finish(netWorthResult);
 
       if (
         !detailData ||
@@ -254,7 +265,8 @@ export function DashboardPage({
         !valuationData ||
         !fxData ||
         !evolutionData ||
-        !dividendData
+        !dividendData ||
+        !netWorthData
       ) {
         setStatus('error');
         return;
@@ -266,6 +278,7 @@ export function DashboardPage({
       setFxRates(fxData);
       setEvolution(evolutionData);
       setDividends(dividendData);
+      setNetWorth(netWorthData);
       setAccountForm((current) => ({
         ...current,
         currency: current.currency === 'EUR' ? detailData.portfolio.baseCurrency : current.currency,
@@ -322,6 +335,7 @@ export function DashboardPage({
       setValuations([]);
       setEvolution([]);
       setDividends(null);
+      setNetWorth(null);
       setFxRates([]);
       setHistoryHasNext(false);
     }
@@ -478,6 +492,39 @@ export function DashboardPage({
     setBusy(false);
   };
 
+  const handleEditAssetStart = (asset: Asset) => {
+    setEditingAssetId(asset.id);
+    setAssetEditForm({
+      name: asset.name,
+      assetType: asset.assetType,
+      isManualValuation: asset.isManualValuation,
+    });
+  };
+
+  const handleUpdateAsset = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!editingAssetId) {
+      return;
+    }
+    setBusy(true);
+    const data = await finish(
+      await api.updateAsset(editingAssetId, {
+        name: assetEditForm.name,
+        assetType: assetEditForm.assetType,
+        isManualValuation: assetEditForm.isManualValuation,
+      }),
+      'Asset updated.',
+    );
+    if (data) {
+      setEditingAssetId(null);
+      await loadAssets();
+      if (selectedId) {
+        await loadPortfolioData(selectedId);
+      }
+    }
+    setBusy(false);
+  };
+
   const handleCreateTransaction = async (event: FormEvent) => {
     event.preventDefault();
     if (!selectedId) {
@@ -552,6 +599,18 @@ export function DashboardPage({
       await loadPortfolioData(selectedId);
     }
     setBusy(false);
+  };
+
+  const handleValuationEdit = (valuation: AssetValuation) => {
+    setValuationForm({
+      assetId: valuation.assetId,
+      valuationDate: valuation.valuationDate,
+      valuationKind: valuation.valuationKind,
+      unitPrice: valuation.unitPrice ?? '',
+      totalValue: valuation.totalValue ?? '',
+      fxRateToBase: valuation.fxRateToBase === '1' ? '' : valuation.fxRateToBase,
+      note: valuation.note ?? '',
+    });
   };
 
   const handleValuation = async (event: FormEvent) => {
@@ -1028,19 +1087,97 @@ export function DashboardPage({
             <h2 id="assets-title">Assets</h2>
             <p className="muted small">
               ISIN is unique when supplied. The catalog is global and extensible to pensions,
-              deposits, physical gold and other wealth assets.
+              deposits, physical gold and other wealth assets. Edit an asset here; record its value
+              below as a total or unit valuation without creating a transaction.
             </p>
             <ul className="compact-list scroll-list">
               {assets.map((asset) => (
-                <li key={asset.id} className="static-row">
-                  <span>
-                    {asset.name}
-                    {asset.ticker ? <span className="muted tiny"> · {asset.ticker}</span> : null}
-                  </span>
-                  <span className="muted tiny">
-                    {asset.assetType} · {asset.quoteCurrency}
-                    {asset.isin ? ` · ${asset.isin}` : ''}
-                  </span>
+                <li key={asset.id} className="static-row account-row">
+                  <div>
+                    <span>{asset.name}</span>
+                    <span className="muted tiny account-meta">
+                      {asset.assetType} · {asset.quoteCurrency}
+                      {asset.isin ? ` · ${asset.isin}` : ''}
+                      {asset.isManualValuation ? ' · manual valuation' : ''}
+                    </span>
+                  </div>
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="button ghost tiny-button"
+                      onClick={() =>
+                        editingAssetId === asset.id
+                          ? setEditingAssetId(null)
+                          : handleEditAssetStart(asset)
+                      }
+                      disabled={busy}
+                    >
+                      {editingAssetId === asset.id ? 'Close' : 'Edit'}
+                    </button>
+                  </div>
+                  {editingAssetId === asset.id ? (
+                    <form
+                      className="stack-form account-edit-form"
+                      onSubmit={(event) => void handleUpdateAsset(event)}
+                    >
+                      <label>
+                        Asset name
+                        <input
+                          value={assetEditForm.name}
+                          onChange={(event) =>
+                            setAssetEditForm((current) => ({
+                              ...current,
+                              name: event.target.value,
+                            }))
+                          }
+                          required
+                        />
+                      </label>
+                      <label>
+                        Type
+                        <select
+                          value={assetEditForm.assetType}
+                          onChange={(event) =>
+                            setAssetEditForm((current) => ({
+                              ...current,
+                              assetType: event.target.value,
+                            }))
+                          }
+                        >
+                          {ASSET_TYPES.map((type) => (
+                            <option key={type} value={type}>
+                              {type}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={assetEditForm.isManualValuation}
+                          onChange={(event) =>
+                            setAssetEditForm((current) => ({
+                              ...current,
+                              isManualValuation: event.target.checked,
+                            }))
+                          }
+                        />
+                        Valued manually (no market price expected)
+                      </label>
+                      <div className="row-actions">
+                        <button type="submit" className="button secondary" disabled={busy}>
+                          Save asset
+                        </button>
+                        <button
+                          type="button"
+                          className="button ghost"
+                          onClick={() => setEditingAssetId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
                 </li>
               ))}
               {assets.length === 0 ? <li className="muted small">No assets yet.</li> : null}
@@ -1160,18 +1297,30 @@ export function DashboardPage({
             </p>
             <ul className="compact-list scroll-list">
               {valuations.slice(0, 8).map((valuation) => (
-                <li key={valuation.id} className="static-row">
-                  <span>
-                    {valuation.assetName ?? valuation.assetId} ·{' '}
-                    {valuation.valuationKind === 'total'
-                      ? displayMoney(valuation.totalValue, valuation.currency)
-                      : displayMoney(valuation.unitPrice, valuation.currency)}
-                  </span>
-                  <span className="muted tiny">
-                    {valuation.valuationKind === 'total' ? 'total' : 'unit'} ·{' '}
-                    {formatDate(valuation.valuationDate)}
-                    {valuation.valuationDate < staleValuationCutoff ? ' · outdated' : ''}
-                  </span>
+                <li key={valuation.id} className="static-row account-row">
+                  <div>
+                    <span>
+                      {valuation.assetName ?? valuation.assetId} ·{' '}
+                      {valuation.valuationKind === 'total'
+                        ? displayMoney(valuation.totalValue, valuation.currency)
+                        : displayMoney(valuation.unitPrice, valuation.currency)}
+                    </span>
+                    <span className="muted tiny account-meta">
+                      {valuation.valuationKind === 'total' ? 'total' : 'unit'} ·{' '}
+                      {formatDate(valuation.valuationDate)}
+                      {valuation.valuationDate < staleValuationCutoff ? ' · outdated' : ''}
+                    </span>
+                  </div>
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="button ghost tiny-button"
+                      onClick={() => handleValuationEdit(valuation)}
+                      disabled={busy}
+                    >
+                      Edit
+                    </button>
+                  </div>
                 </li>
               ))}
               {valuations.length === 0 ? (
@@ -1317,6 +1466,180 @@ export function DashboardPage({
             </form>
           </section>
         </div>
+
+        {netWorth ? (
+          <section className="card card-wide section-gap" aria-labelledby="net-worth-title">
+            <div className="card-heading">
+              <div>
+                <p className="eyebrow">Derived projection</p>
+                <h2 id="net-worth-title">Global net worth</h2>
+              </div>
+              <span className="status-pill">As of {formatDate(netWorth.asOf)}</span>
+            </div>
+            <p className="muted small">
+              Listed positions, ledger cash and manually valued assets in one view. A position or
+              balance is counted once; assets without a valuation are listed but never valued at
+              zero. Conversions use the FX rate stored with each record.
+            </p>
+
+            <div className="summary-grid">
+              <div>
+                <p className="muted tiny">Total net worth</p>
+                <p className="stat-value">
+                  {displayMoney(netWorth.totalBaseValue, netWorth.baseCurrency)}
+                </p>
+                <p className="muted tiny">
+                  {netWorth.pricedCount} valued · {netWorth.unpricedCount} unpriced
+                </p>
+              </div>
+              {netWorth.byCategory.map((group) => (
+                <div key={group.key}>
+                  <p className="muted tiny">{group.label}</p>
+                  <p className="stat-value">
+                    {displayMoney(group.baseValue, netWorth.baseCurrency)}
+                  </p>
+                  <p className="muted tiny">
+                    {group.pricedCount} valued · {group.unpricedCount} unpriced
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {netWorth.warnings.length > 0 ? (
+              <ul className="warning-list">
+                {netWorth.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            ) : null}
+
+            <div className="summary-grid section-gap">
+              <div>
+                <h3>By asset type</h3>
+                <ul className="compact-list">
+                  {netWorth.byAssetType.map((group) => (
+                    <li key={group.key} className="static-row">
+                      <span>{group.label}</span>
+                      <span className="muted tiny">
+                        {displayMoney(group.baseValue, netWorth.baseCurrency)}
+                        {group.unpricedCount > 0 ? ` · ${group.unpricedCount} unpriced` : ''}
+                      </span>
+                    </li>
+                  ))}
+                  {netWorth.byAssetType.length === 0 ? (
+                    <li className="muted small">Nothing recorded yet.</li>
+                  ) : null}
+                </ul>
+              </div>
+              <div>
+                <h3>By account / institution</h3>
+                <ul className="compact-list">
+                  {netWorth.byAccount.map((group) => (
+                    <li key={group.key} className="static-row">
+                      <span>{group.label}</span>
+                      <span className="muted tiny">
+                        {displayMoney(group.baseValue, netWorth.baseCurrency)}
+                        {group.unpricedCount > 0 ? ` · ${group.unpricedCount} unpriced` : ''}
+                      </span>
+                    </li>
+                  ))}
+                  {netWorth.byAccount.length === 0 ? (
+                    <li className="muted small">Nothing recorded yet.</li>
+                  ) : null}
+                </ul>
+              </div>
+              <div>
+                <h3>By currency</h3>
+                <ul className="compact-list">
+                  {netWorth.byCurrency.map((group) => (
+                    <li key={group.key} className="static-row">
+                      <span>{group.key}</span>
+                      <span className="muted tiny">
+                        {displayMoney(group.baseValue, netWorth.baseCurrency)}
+                        {group.unpricedCount > 0 ? ` · ${group.unpricedCount} unpriced` : ''}
+                      </span>
+                    </li>
+                  ))}
+                  {netWorth.byCurrency.length === 0 ? (
+                    <li className="muted small">Nothing recorded yet.</li>
+                  ) : null}
+                </ul>
+              </div>
+            </div>
+
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Asset / source</th>
+                    <th>Category</th>
+                    <th>Account</th>
+                    <th className="numeric">Value</th>
+                    <th className="numeric">Value ({netWorth.baseCurrency})</th>
+                    <th>Valuation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {netWorth.components.map((component) => (
+                    <tr key={component.id}>
+                      <td>
+                        {component.assetName ?? 'Cash balance'}
+                        {component.quantity ? (
+                          <span className="muted tiny">
+                            <br />
+                            {displayQuantity(component.quantity)} units
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>
+                        {component.category === 'listed_investment'
+                          ? 'Listed investment'
+                          : component.category === 'cash_and_bank'
+                            ? 'Cash & bank'
+                            : 'Manually valued'}
+                      </td>
+                      <td>
+                        {component.accountName ?? 'External / consolidated'}
+                        {component.institution ? (
+                          <span className="muted tiny">
+                            <br />
+                            {component.institution}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="numeric">
+                        {component.priced
+                          ? displayMoney(component.value, component.currency)
+                          : 'No valuation'}
+                      </td>
+                      <td className="numeric">
+                        {component.priced
+                          ? displayMoney(component.baseValue, netWorth.baseCurrency)
+                          : '—'}
+                      </td>
+                      <td>
+                        {component.priced
+                          ? `${component.valuationKind ?? 'derived'}${
+                              component.valuationDate
+                                ? ` · ${formatDate(component.valuationDate)}`
+                                : ''
+                            }${component.stale ? ' · outdated' : ''}`
+                          : (component.note ?? 'Unpriced')}
+                      </td>
+                    </tr>
+                  ))}
+                  {netWorth.components.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="muted small">
+                        No positions, cash balances or manually valued assets recorded yet.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ) : null}
 
         <section className="card card-wide section-gap" aria-labelledby="fx-title">
           <div className="card-heading">

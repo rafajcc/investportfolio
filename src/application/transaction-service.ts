@@ -30,7 +30,12 @@ import {
 import type { AssetRow, NewAuditLogRow, TransactionRow } from '../infrastructure/db/schema';
 import type { LedgerSnapshot, PortfolioEvolutionPoint } from '../shared/finance-contracts';
 import { requireOwnedPortfolio, requirePortfolioAccount } from './access';
-import { latestValuationsByAsset, mapLedgerSnapshot, toTransaction } from './mappers';
+import {
+  latestValuationsByAsset,
+  mapLedgerSnapshot,
+  toDomainTransaction,
+  toTransaction,
+} from './mappers';
 
 export interface CreateTransactionInput extends Omit<TransactionInput, 'type'> {
   type: TransactionType;
@@ -49,36 +54,6 @@ export interface CorrectionInput {
   withholdingTax?: string | null;
   cashEffect?: string | null;
   note?: string | null;
-}
-
-function rowToDomain(row: TransactionRow): LedgerTransaction {
-  return {
-    id: row.id,
-    portfolioId: row.portfolioId,
-    accountId: row.accountId,
-    assetId: row.assetId,
-    type: row.type as TransactionType,
-    tradeDate: row.tradeDate,
-    settlementDate: row.settlementDate,
-    quantity: row.quantity,
-    unitPrice: row.unitPrice,
-    grossAmount: row.grossAmount,
-    commission: row.commission,
-    taxes: row.taxes,
-    withholdingTax: row.withholdingTax,
-    cashEffect: row.cashEffect,
-    currency: row.currency,
-    fxRateToBase: row.fxRateToBase,
-    fxRateDate: row.fxRateDate,
-    fxTargetCurrency: row.fxTargetCurrency,
-    fxTargetAmount: row.fxTargetAmount,
-    fxRate: row.fxRate,
-    baseCurrency: row.baseCurrency,
-    note: row.note,
-    externalRef: row.externalRef,
-    correctionOf: row.correctionOf,
-    createdAt: row.createdAt,
-  };
 }
 
 async function loadAssetIfPresent(
@@ -121,7 +96,7 @@ async function validateAgainstLedger(
   transaction: LedgerTransaction,
 ): Promise<void> {
   const existing = await listTransactionsForReplay(db, portfolioId);
-  replayLedger([...existing.map(rowToDomain), transaction]);
+  replayLedger([...existing.map(toDomainTransaction), transaction]);
 }
 
 const LEDGER_WRITE_ATTEMPTS = 3;
@@ -531,7 +506,7 @@ export async function getLedgerSnapshot(
   const accounts = await listAccounts(db, portfolioId);
   const valuations = latestValuationsByAsset(await listValuations(db, portfolioId, asOf));
 
-  const result = replayLedger(rows.map(rowToDomain), { valuations });
+  const result = replayLedger(rows.map(toDomainTransaction), { valuations });
   return mapLedgerSnapshot(result, assets, accounts);
 }
 
@@ -558,7 +533,7 @@ export async function getPortfolioEvolution(
   for (const date of dates) {
     const rows = await listTransactionsForReplay(db, portfolioId, date);
     const valuations = latestValuationsByAsset(await listValuations(db, portfolioId, date));
-    const result = replayLedger(rows.map(rowToDomain), { valuations });
+    const result = replayLedger(rows.map(toDomainTransaction), { valuations });
     let positionsBaseValue = parseDecimal('0');
     let pricedPositions = 0;
     let unpricedPositions = 0;

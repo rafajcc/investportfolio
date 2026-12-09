@@ -13,6 +13,7 @@ import type {
   FxRate,
   LedgerSnapshot,
   LedgerTransaction,
+  NetWorthSummary,
   Portfolio,
   PortfolioDetail,
   PortfolioEvolutionPoint,
@@ -172,6 +173,28 @@ export const api = {
     notes?: string;
   }) => request<Asset>('/api/assets', { method: 'POST', body: JSON.stringify(body) }),
 
+  updateAsset: (
+    assetId: string,
+    body: {
+      name?: string;
+      assetType?: string;
+      ticker?: string | null;
+      isin?: string | null;
+      market?: string | null;
+      country?: string | null;
+      quoteCurrency?: string;
+      sector?: string | null;
+      industry?: string | null;
+      isManualValuation?: boolean;
+      isActive?: boolean;
+      notes?: string | null;
+    },
+  ) =>
+    request<Asset>(`/api/assets/${encodeURIComponent(assetId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
   transactions: (
     portfolioId: string,
     filters: {
@@ -224,6 +247,13 @@ export const api = {
 
   dividends: (portfolioId: string) =>
     request<DividendSummary>(`/api/portfolios/${encodeURIComponent(portfolioId)}/dividends`),
+
+  netWorth: (portfolioId: string, asOf?: string) =>
+    request<NetWorthSummary>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/net-worth${
+        asOf ? `?asOf=${encodeURIComponent(asOf)}` : ''
+      }`,
+    ),
 
   valuations: (portfolioId: string) =>
     request<AssetValuation[]>(`/api/portfolios/${encodeURIComponent(portfolioId)}/valuations`),

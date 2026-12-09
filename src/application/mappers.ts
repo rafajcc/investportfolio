@@ -17,8 +17,12 @@ import type {
   PortfolioRow,
   TransactionRow,
 } from '../infrastructure/db/schema';
-import type { LedgerReplayResult, PositionValuation } from '../domain/ledger/types';
-import type { Position as DomainPosition } from '../domain/ledger/types';
+import type {
+  LedgerReplayResult,
+  LedgerTransaction as DomainLedgerTransaction,
+  Position as DomainPosition,
+  PositionValuation,
+} from '../domain/ledger/types';
 
 export function toPortfolio(row: PortfolioRow): Portfolio {
   return {
@@ -156,6 +160,36 @@ export function toTransaction(
     externalRef: row.externalRef,
     correctionOf: row.correctionOf,
     correctedBy,
+    createdAt: row.createdAt,
+  };
+}
+
+export function toDomainTransaction(row: TransactionRow): DomainLedgerTransaction {
+  return {
+    id: row.id,
+    portfolioId: row.portfolioId,
+    accountId: row.accountId,
+    assetId: row.assetId,
+    type: row.type as DomainLedgerTransaction['type'],
+    tradeDate: row.tradeDate,
+    settlementDate: row.settlementDate,
+    quantity: row.quantity,
+    unitPrice: row.unitPrice,
+    grossAmount: row.grossAmount,
+    commission: row.commission,
+    taxes: row.taxes,
+    withholdingTax: row.withholdingTax,
+    cashEffect: row.cashEffect,
+    currency: row.currency,
+    fxRateToBase: row.fxRateToBase,
+    fxRateDate: row.fxRateDate,
+    fxTargetCurrency: row.fxTargetCurrency,
+    fxTargetAmount: row.fxTargetAmount,
+    fxRate: row.fxRate,
+    baseCurrency: row.baseCurrency,
+    note: row.note,
+    externalRef: row.externalRef,
+    correctionOf: row.correctionOf,
     createdAt: row.createdAt,
   };
 }

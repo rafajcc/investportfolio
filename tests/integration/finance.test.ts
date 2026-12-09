@@ -147,6 +147,43 @@ interface DividendSummary {
   }>;
 }
 
+interface NetWorthGroup {
+  key: string;
+  label: string;
+  baseValue: string;
+  pricedCount: number;
+  unpricedCount: number;
+}
+
+interface NetWorthComponent {
+  id: string;
+  source: 'position' | 'cash' | 'valuation';
+  category: 'listed_investment' | 'cash_and_bank' | 'manual_asset';
+  assetId: string | null;
+  assetName: string | null;
+  accountName: string | null;
+  institution: string | null;
+  currency: string;
+  value: string | null;
+  baseValue: string | null;
+  priced: boolean;
+  note: string | null;
+}
+
+interface NetWorthSummary {
+  baseCurrency: string;
+  asOf: string;
+  totalBaseValue: string;
+  pricedCount: number;
+  unpricedCount: number;
+  byCategory: NetWorthGroup[];
+  byAssetType: NetWorthGroup[];
+  byAccount: NetWorthGroup[];
+  byCurrency: NetWorthGroup[];
+  components: NetWorthComponent[];
+  warnings: string[];
+}
+
 async function createPortfolio(name: string): Promise<Portfolio> {
   return post<Portfolio>('/api/portfolios', { name, baseCurrency: 'EUR' });
 }
@@ -898,5 +935,200 @@ describe('finance API', () => {
     expect(secondPage.map((entry) => entry.id)).toEqual([buy.id, deposit.id]);
 
     expect(byAccount.find((entry) => entry.id === buy.id)!.correctedBy).toBe(correction.id);
+  });
+
+  it('builds global net worth once across positions, cash and external assets', async () => {
+    const portfolio = await createPortfolio('Net worth');
+    const account = await createAccount(portfolio.id, 'DEGIRO');
+    const asset = await createAsset('World ETF', { assetType: 'etf' });
+    const pension = await createAsset('Company pension', {
+      assetType: 'pension',
+      isManualValuation: true,
+    });
+
+    await addTransaction(portfolio.id, account.id, {
+      type: 'DEPOSIT',
+      tradeDate: '2026-01-01',
+      currency: 'EUR',
+      grossAmount: '10000',
+    });
+    await addTransaction(portfolio.id, account.id, {
+      type: 'BUY',
+      tradeDate: '2026-01-02',
+      currency: 'EUR',
+      assetId: asset.id,
+      quantity: '10',
+      unitPrice: '100',
+    });
+    await post(`/api/portfolios/${portfolio.id}/valuations`, {
+      assetId: asset.id,
+      valuationDate: '2026-02-01',
+      unitPrice: '150',
+    });
+    await post(`/api/portfolios/${portfolio.id}/valuations`, {
+      assetId: pension.id,
+      valuationDate: '2026-02-01',
+      valuationKind: 'total',
+      totalValue: '25000',
+    });
+
+    const summary = await getJson<NetWorthSummary>(`/api/portfolios/${portfolio.id}/net-worth`);
+    expect(summary.baseCurrency).toBe('EUR');
+    expect(summary.totalBaseValue).toBe('35500');
+    expect(summary.pricedCount).toBe(3);
+    expect(summary.unpricedCount).toBe(0);
+    expect(summary.byCategory).toEqual([
+      {
+        key: 'listed_investment',
+        label: 'Listed investments',
+        baseValue: '1500',
+        pricedCount: 1,
+        unpricedCount: 0,
+      },
+      {
+        key: 'cash_and_bank',
+        label: 'Cash & bank balances',
+        baseValue: '9000',
+        pricedCount: 1,
+        unpricedCount: 0,
+      },
+      {
+        key: 'manual_asset',
+        label: 'Other manually valued assets',
+        baseValue: '25000',
+        pricedCount: 1,
+        unpricedCount: 0,
+      },
+    ]);
+
+    // Cash from the ledger is counted exactly once, even though the same account
+    // also holds an investment position.
+    const cashComponents = summary.components.filter((component) => component.source === 'cash');
+    expect(cashComponents).toHaveLength(1);
+    expect(cashComponents[0]).toMatchObject({
+      accountName: 'DEGIRO',
+      currency: 'EUR',
+      value: '9000',
+      baseValue: '9000',
+      category: 'cash_and_bank',
+    });
+    expect(summary.components.filter((component) => component.source === 'valuation')).toHaveLength(
+      1,
+    );
+    expect(summary.byAccount.find((group) => group.key === account.id)!.baseValue).toBe('10500');
+    expect(summary.byAccount.find((group) => group.key === '__external__')!.baseValue).toBe(
+      '25000',
+    );
+    expect(summary.byCurrency).toEqual([
+      {
+        key: 'EUR',
+        label: 'EUR',
+        baseValue: '35500',
+        pricedCount: 3,
+        unpricedCount: 0,
+      },
+    ]);
+
+    // The ledger itself is untouched by the read-only projection.
+    const ledger = await getJson<Ledger>(`/api/portfolios/${portfolio.id}/ledger`);
+    expect(ledger.positions[0]!.quantity).toBe('10');
+    expect(ledger.cash[0]!.balance).toBe('9000');
+
+    // Before the valuation dates the position and external asset stay unpriced.
+    const before = await getJson<NetWorthSummary>(
+      `/api/portfolios/${portfolio.id}/net-worth?asOf=2026-01-31`,
+    );
+    expect(before.totalBaseValue).toBe('9000');
+    expect(before.unpricedCount).toBe(2);
+    expect(before.components.filter((component) => !component.priced)).toHaveLength(2);
+  });
+
+  it('converts external assets and cash with their stored historical FX rates', async () => {
+    const portfolio = await createPortfolio('Net worth FX');
+    const usdAccount = await post<Account>(`/api/portfolios/${portfolio.id}/accounts`, {
+      name: 'USD savings',
+      accountType: 'bank',
+      currency: 'USD',
+    });
+    const gold = await createAsset('Gold bars', {
+      assetType: 'physical_gold',
+      quoteCurrency: 'USD',
+      isManualValuation: true,
+    });
+
+    await addTransaction(portfolio.id, usdAccount.id, {
+      type: 'DEPOSIT',
+      tradeDate: '2026-02-01',
+      currency: 'USD',
+      fxRateToBase: '0.9',
+      grossAmount: '1000',
+    });
+    await post(`/api/portfolios/${portfolio.id}/valuations`, {
+      assetId: gold.id,
+      valuationDate: '2026-02-01',
+      valuationKind: 'total',
+      totalValue: '2000',
+      fxRateToBase: '0.9',
+    });
+
+    const summary = await getJson<NetWorthSummary>(`/api/portfolios/${portfolio.id}/net-worth`);
+    expect(summary.totalBaseValue).toBe('2700');
+    expect(summary.byCurrency).toEqual([
+      {
+        key: 'USD',
+        label: 'USD',
+        baseValue: '2700',
+        pricedCount: 2,
+        unpricedCount: 0,
+      },
+    ]);
+    const goldComponent = summary.components.find((component) => component.source === 'valuation')!;
+    expect(goldComponent).toMatchObject({
+      category: 'manual_asset',
+      currency: 'USD',
+      value: '2000',
+      baseValue: '1800',
+    });
+    const cashComponent = summary.components.find((component) => component.source === 'cash')!;
+    expect(cashComponent).toMatchObject({ value: '1000', baseValue: '900' });
+  });
+
+  it('lists assets without a valuation instead of treating them as zero', async () => {
+    const portfolio = await createPortfolio('Net worth unpriced');
+    const account = await createAccount(portfolio.id);
+    const asset = await createAsset('Unpriced stock');
+    const pension = await createAsset('Unfunded pension', {
+      assetType: 'pension',
+      isManualValuation: true,
+    });
+
+    await addTransaction(portfolio.id, account.id, {
+      type: 'DEPOSIT',
+      tradeDate: '2026-01-01',
+      currency: 'EUR',
+      grossAmount: '1000',
+    });
+    await addTransaction(portfolio.id, account.id, {
+      type: 'BUY',
+      tradeDate: '2026-01-02',
+      currency: 'EUR',
+      assetId: asset.id,
+      quantity: '10',
+      unitPrice: '100',
+    });
+
+    const summary = await getJson<NetWorthSummary>(`/api/portfolios/${portfolio.id}/net-worth`);
+    expect(summary.totalBaseValue).toBe('0');
+    expect(summary.pricedCount).toBe(0);
+    expect(summary.unpricedCount).toBe(2);
+    expect(summary.components.every((component) => component.priced === false)).toBe(true);
+    expect(summary.components.map((component) => component.assetId).sort()).toEqual(
+      [asset.id, pension.id].sort(),
+    );
+    expect(
+      summary.byCategory.find((group) => group.key === 'listed_investment')!.unpricedCount,
+    ).toBe(1);
+    expect(summary.byCategory.find((group) => group.key === 'manual_asset')!.unpricedCount).toBe(1);
+    expect(summary.warnings.join(' ')).toMatch(/No valuation/u);
   });
 });

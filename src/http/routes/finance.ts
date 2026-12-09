@@ -10,6 +10,7 @@ import {
   createAssetSchema,
   createPortfolioSchema,
   createTransactionSchema,
+  asOfQuerySchema,
   fxRateQuerySchema,
   ledgerQuerySchema,
   transactionQuerySchema,
@@ -38,6 +39,7 @@ import {
 import { getValuations, upsertValuation } from '../../application/valuation-service';
 import { getFxRates, upsertFxRate } from '../../application/fx-rate-service';
 import { getDividendSummary } from '../../application/dividend-service';
+import { getNetWorthSummary } from '../../application/net-worth-service';
 import type { PortfolioDetail } from '../../shared/finance-contracts';
 
 export const financeRoutes = new Hono<AppEnv>();
@@ -140,6 +142,13 @@ financeRoutes.get('/portfolios/:portfolioId/dividends', async (c) => {
   const db = createDb(c.env.DB);
   const portfolioId = requireParam(c, 'portfolioId');
   return c.json(await getDividendSummary(db, c.get('user').id, portfolioId));
+});
+
+financeRoutes.get('/portfolios/:portfolioId/net-worth', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const query = parseQuery(c, asOfQuerySchema);
+  return c.json(await getNetWorthSummary(db, c.get('user').id, portfolioId, query.asOf));
 });
 
 financeRoutes.get('/portfolios/:portfolioId/evolution', async (c) => {
