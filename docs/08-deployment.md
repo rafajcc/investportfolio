@@ -1,7 +1,10 @@
 # 08 — Deployment and Operations
 
-> Phase 0 status: the Worker, D1 schema, authentication gate, local development flow, tests and CI
-> workflow exist. Production has **not** been deployed. No production URL exists yet.
+> Phase 6 status (2026-12-10): Phases 1–5 are implemented and verified locally (135 tests). The Worker,
+> D1 schema, authentication, local development flow, tests and CI workflow exist. **No production
+> deployment has been performed yet**: the local Wrangler session is not authenticated, the D1
+> `database_id` is still a placeholder, and production secrets have not been provisioned. The
+> production readiness review and a local D1 backup/restore drill are complete; see section 15.
 
 ## 1. Topology
 
@@ -131,8 +134,17 @@ After the first login:
 2. Generate backup codes from the home screen and store them offline.
 3. Confirm that a second login works and that “Sign out everywhere” invalidates the old session.
 
-No market-data provider keys are needed in Phase 0. Do not add provider secrets until the provider
-phase is authorized.
+Market-data provider keys are **optional**. The application is fully usable without them (manual
+valuations remain first-class). Add them only when live quotes, fundamentals, dividends or EOD history
+are wanted:
+
+```bash
+npx wrangler secret put FINNHUB_API_KEY      # optional: quotes, fundamentals, dividends
+npx wrangler secret put TWELVE_DATA_API_KEY  # optional: EOD history and quote fallback
+```
+
+`MARKET_DATA_TIMEOUT_MS` is optional and defaults to 8000. Frankfurter FX needs no key. See section 15
+for the full required/optional matrix.
 
 ### GitHub Actions deployment
 
@@ -207,17 +219,77 @@ Not implemented in Phase 0. When market-data refresh is authorized:
 
 Decision confirmed: **no database copies in the GitHub repository.**
 
-Phase 0 does not implement automatic backups. The first backup milestone must provide a full,
-client-triggered downloadable export encrypted before it leaves the browser/Worker boundary. The user
-stores that file independently.
+### 9.1 Primary: D1 Time Travel (built-in)
 
-Future automatic backups must write to independent private storage, not the source repository. Before
-enabling them, verify that the chosen storage has a permanent free tier, requires no card and creates no
-indirect cost. A weekly `wrangler d1 export` stored as a short-lived GitHub Actions artifact can be a
-manual fallback, but it is not the primary design.
+D1 Time Travel is always on, costs nothing extra and requires no scheduled job. It keeps a
+point-in-time history and restores a database in place.
 
-Restore drills are required before relying on any backup: import into a scratch D1 database and verify
-the application can read it.
+- Retention: **7 days on the Workers Free plan**, 30 days on Workers Paid.
+- Restore is **destructive**: it overwrites the database in place and cancels in-flight queries.
+- A restore returns the previous bookmark, so it can be undone.
+- Bookmark retention is bounded, so Time Travel is not a long-term archive.
+
+```bash
+# Current bookmark
+npx wrangler d1 time-travel info portfolio-control-center-db
+
+# Bookmark at a past time
+npx wrangler d1 time-travel info portfolio-control-center-db --timestamp="2026-12-10T09:00:00+00:00"
+
+# Restore (interactive confirmation; add --force only in a controlled script)
+npx wrangler d1 time-travel restore portfolio-control-center-db --bookmark=<BOOKMARK>
+```
+
+### 9.2 Secondary: logical export (longer retention)
+
+Time Travel only covers 7 days on the free plan. Take a logical SQL export before every migration and
+at least monthly:
+
+```bash
+# Full schema + data. Never write this into the repository.
+npx wrangler d1 export portfolio-control-center-db --remote --output="./backups/pcc-$(date +%Y%m%d).sql"
+```
+
+Store the export encrypted (age/GPG, 7-Zip with a strong password, or an encrypted volume) in
+owner-controlled storage that is independent of Cloudflare and GitHub. A short-lived, private GitHub
+Actions artifact is an acceptable manual fallback, but it is not the primary design and must never be
+committed.
+
+The Worker secrets (`AUTH_TOTP_SECRET`, `AUTH_SESSION_KEY`, `AUTH_USER_EMAIL`) are **not** in D1. Store
+them separately in a password manager so the database export alone is not a complete recovery kit.
+
+### 9.3 Restore procedure
+
+Restore with Time Travel when the incident is recent. For an older or corrupted state, use the export:
+
+1. Confirm the target database (`wrangler d1 info portfolio-control-center-db`).
+2. Create a **scratch** D1 database for the first restore, never the production database:
+   `npx wrangler d1 create portfolio-control-center-restore`.
+3. Import the dump into the empty scratch database (the dump already contains the schema; do not apply
+   migrations first):
+   `npx wrangler d1 execute portfolio-control-center-restore --remote --file=./backups/pcc-YYYYMMDD.sql`.
+4. Verify the scratch database: run `SELECT count(*)` on key tables, confirm `d1_migrations` contains
+   every migration, and point a temporary preview/build at it to confirm the dashboard reads.
+5. Only then restore production: Time Travel to a bookmark, or import the dump into production during a
+   maintenance window.
+
+### 9.4 Verified drill
+
+A local drill was executed in an isolated persistence directory on 2026-12-10:
+
+1. Applied all seven migrations (`0000`–`0006`) to a fresh database.
+2. Inserted a user and a portfolio.
+3. Exported the full database with `wrangler d1 export` (14 KB, schema + data).
+4. Imported the dump into a second, empty local database with `wrangler d1 execute --file`.
+5. Queried the restored database: the user/portfolio join returned the seeded row and
+   `d1_migrations` reported 7 applied migrations.
+
+The procedure is therefore verified **locally**. It has **not** been verified against the remote D1
+database because Cloudflare credentials are not yet available. Run the same drill against a scratch
+remote database immediately after provisioning.
+
+Export caveats: a running export blocks other database requests; virtual tables are not supported by
+export (this schema has none); money is stored as `TEXT`, so the int64 precision caveat does not apply.
 
 ## 10. Observability
 
@@ -264,12 +336,140 @@ bounded in-memory derivation and batched statements, not pre-emptive caches.
 - [x] Backup codes stored only as SHA-256 hashes and consumed atomically.
 - [x] Security headers set for API responses and static assets.
 - [x] `/api/*` returns 401 without a valid session, except login/logout/health.
-- [ ] Audit log for every mutation — later phase.
-- [ ] Encrypted export and restore drill — next infrastructure milestone.
-- [ ] Provider keys — only when a provider phase is authorized.
+- [ ] Audit log for every mutation — not implemented (future).
+- [x] D1 backup/restore drill verified locally (section 9.4); remote drill pending credentials.
+- [ ] Encrypted logical export is a documented manual procedure, not an automated feature.
+- [x] Provider keys are optional Worker secrets; missing keys disable only that provider.
 
 ## 14. Deployment authorization gate
 
 Production deployment requires explicit owner authorization **after** the manual Cloudflare steps above
 are complete. The repository intentionally keeps `database_id` as a placeholder and does not contain
 production secrets. No deploy is performed automatically from a normal push.
+
+## 15. Phase 6 production readiness record
+
+Recorded 2026-12-10. Phase 5 is committed as `bf36b75` and pushed to `origin/phase-2-portfolio`. The
+working tree was clean before this review.
+
+### 15.1 What is verified
+
+| Check                    | Result                                                                        |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| `npm run typecheck`      | pass                                                                          |
+| `npm run lint`           | pass                                                                          |
+| `npm run format:check`   | pass                                                                          |
+| `npm test`               | 135 tests in 14 files pass                                                    |
+| `npm run deploy:dry-run` | pass; 7 asset files bundled; `dist/worker/.dev.vars` stripped                 |
+| `npm audit --omit=dev`   | 0 vulnerabilities                                                             |
+| Fresh-DB migrations      | all 7 (`0000`–`0006`) apply cleanly to an empty local database                |
+| Backup/restore drill     | export → import into a second local DB → joined row and 7 migrations verified |
+
+`npm audit` (including dev dependencies) reports 9 advisories in `esbuild`/`drizzle-kit` and
+`ws`/`miniflare`/`wrangler`. They are **development-only** (local dev server and CLI tooling); none ship
+in the Worker bundle, and `--omit=dev` is clean. The proposed fixes require breaking or out-of-range
+version bumps. Defer them to a dedicated dependency-upgrade change and re-run the full suite then.
+
+### 15.2 Secrets and configuration matrix
+
+Set Worker secrets with `npx wrangler secret put <NAME>`. Non-secret values belong in `wrangler.jsonc`
+under `vars`.
+
+| Name                       | Required | Kind          | Purpose                                         |
+| -------------------------- | -------- | ------------- | ----------------------------------------------- |
+| `DB` (D1 binding)          | yes      | binding       | Replace the placeholder `database_id` first     |
+| `ASSETS`                   | yes      | binding       | Static SPA; already configured                  |
+| `APP_ENV`                  | yes      | var           | `production`                                    |
+| `APP_VERSION`              | yes      | var           | `0.1.0`                                         |
+| `BASE_CURRENCY`            | yes      | var           | `EUR`                                           |
+| `AUTH_SESSION_TTL_SECONDS` | yes      | var           | Default `2592000` (30 days)                     |
+| `AUTH_TOTP_SECRET`         | yes      | worker secret | Base32 TOTP secret from `npm run auth:generate` |
+| `AUTH_SESSION_KEY`         | yes      | worker secret | Base64 of exactly 32 bytes                      |
+| `AUTH_USER_EMAIL`          | yes      | worker secret | Must match the single owner row                 |
+| `AUTH_USER_NAME`           | no       | worker secret | Display name for the owner                      |
+| `AUTH_IP_HASH_KEY`         | no       | worker secret | Falls back to `AUTH_SESSION_KEY` when absent    |
+| `FINNHUB_API_KEY`          | no       | worker secret | Quotes, fundamentals and dividends (free tier)  |
+| `TWELVE_DATA_API_KEY`      | no       | worker secret | EOD history and quote fallback (free tier)      |
+| `MARKET_DATA_TIMEOUT_MS`   | no       | var/secret    | Defaults to `8000`                              |
+
+Generate the auth values with `npm run auth:generate`, store the `otpauth://` URI in an authenticator
+app, and keep the values in a password manager. Never reuse `.dev.vars.example` values in production.
+
+### 15.3 Migration plan
+
+Local history: `0000_init_auth`, `0001_phase1_ledger_core`, `0002_phase1_manual_valuations`,
+`0003_phase1_ledger_write_guards`, `0004_omniscient_scarecrow`, `0005_nosy_hedge_knight`,
+`0006_slippery_lockjaw`.
+
+Safety review:
+
+- `0004` and `0005` contain `DROP TABLE asset_valuations`, but both are **safe table rebuilds**: create
+  `__new_asset_valuations`, copy every row, drop the old table, rename the new one. `0004` normalises
+  valuations to `unit`; `0005` adds the `source` column with a `'manual'` default and creates the
+  market-data tables. No valuation rows are discarded.
+- `0006` is purely additive: `watchlists` and `watchlist_items`.
+- No migration deletes user, ledger, account or valuation rows.
+
+Remote state is **not yet known** because Wrangler is unauthenticated. After authentication, inspect it
+before applying anything:
+
+```bash
+npx wrangler d1 info portfolio-control-center-db
+npx wrangler d1 migrations list portfolio-control-center-db --remote
+```
+
+If the remote database is empty, all 7 migrations apply. If some are already applied, only the pending
+ones run. Take a Time Travel bookmark and a logical export first (section 9), then apply:
+
+```bash
+npx wrangler d1 export portfolio-control-center-db --remote --output="./backups/pre-phase6.sql"
+npx wrangler d1 migrations apply portfolio-control-center-db --remote
+npx wrangler d1 migrations list portfolio-control-center-db --remote
+```
+
+Never drop, recreate or reset the production database as a deployment shortcut.
+
+### 15.4 Production verification checklist (after credentials are provided)
+
+1. `npx wrangler whoami` shows the intended account.
+2. `npx wrangler d1 info portfolio-control-center-db` matches the `database_id` in `wrangler.jsonc`.
+3. `npx wrangler d1 migrations list ... --remote` shows no pending migration.
+4. `npx wrangler secret list` shows the required names (values are never printed).
+5. `npm run deploy:dry-run` passes locally.
+6. `npm run deploy` succeeds; record the deployed Worker version and URL.
+7. `GET /api/health` returns `status: "ok"`.
+8. A protected route returns `401` without a session; login with TOTP succeeds.
+9. Create/edit data, reload, and confirm persistence across requests.
+10. Confirm the SPA loads, the dashboard renders, and asset detail/charts/watchlists/screener work.
+11. Check `wrangler tail` for structured logs and no secret leakage.
+12. Generate backup codes once, store them offline, and run the scratch-DB restore drill against remote.
+
+### 15.5 Security review result
+
+- Every `/api/*` route except login, logout and health requires a valid session (`requireSession`).
+- Portfolio/service access goes through `requireOwnedPortfolio`, so a user cannot read or mutate another
+  owner's portfolio. The app is single-owner by design and has no signup route.
+- Session cookie: `__Host-pcc_session`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`.
+- Mutations require a matching `Origin`, `X-Requested-With: fetch` and, when present, a same-origin
+  `Sec-Fetch-Site`. There is no permissive CORS header; reads are same-origin only.
+- Login is rate-limited per hashed IP and globally, backed by D1 (not in-memory), with a global cap.
+- Provider failures are caught and surfaced as stale/unavailable; provider exception messages never
+  include the request URL because API keys travel in query strings. HTTP errors include only a bounded
+  response-body excerpt.
+- API errors return a generic message plus a request ID. Stack traces are omitted when
+  `APP_ENV=production`; configuration errors return a generic `AUTH_NOT_CONFIGURED`.
+- Static assets use `public/_headers` for CSP and the other security headers; API responses set their
+  own no-store/security headers in middleware.
+
+### 15.6 Current blockers
+
+Phase 6 cannot finish until the owner provides Cloudflare access:
+
+1. Authenticate Wrangler (`npx wrangler login`) or export a scoped `CLOUDFLARE_API_TOKEN` plus
+   `CLOUDFLARE_ACCOUNT_ID`.
+2. Create or identify the production D1 database and put its `database_id` into `wrangler.jsonc`.
+3. Provision the required `AUTH_*` Worker secrets (and optional provider keys).
+4. Authorize the deploy.
+
+Until then, no production URL exists, the remote migration state is unknown, and the remote restore
+drill has not run. None of those are claimed as done.

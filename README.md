@@ -2,9 +2,11 @@
 
 Private, single-owner investment portfolio control center running on the free Cloudflare stack.
 
-**Status: Phase 0 complete — infrastructure only.** There are no transactions, positions, valuations,
-market-data providers, charts or financial calculations yet. Phase 1 must not start without explicit
-authorization.
+**Status: Phases 1–5 complete and verified locally; Phase 6 (validation and deployment) in progress.**
+The app includes the ledger, FIFO positions, multi-currency net worth, manual valuations, optional
+market data, dashboard, asset detail, charts, watchlists and screener. No production deployment exists
+yet: it is blocked on Cloudflare credentials and the production D1 database (see
+[docs/08-deployment.md](./docs/08-deployment.md) section 15).
 
 - **Cost:** 0 € recurring, free plans only, no credit card, no paid plan or trial.
 - **Runtime:** one Cloudflare Worker with Static Assets.
@@ -71,45 +73,53 @@ Local state lives in `.wrangler/`. `.dev.vars` is git-ignored and must never be 
 | `POST` | `/api/auth/logout-all`   | required | Revoke every existing session                    |
 | `POST` | `/api/auth/backup-codes` | required | Issue ten single-use backup codes once           |
 
+Financial routes (`/api/portfolios/*`, `/api/assets`, `/api/market-data/*`, watchlists, screener and
+dashboard) use the same session requirement. See [docs/04-modules.md](./docs/04-modules.md) and
+[docs/05-market-data.md](./docs/05-market-data.md).
+
 All mutating requests require a same-origin `Origin` plus `X-Requested-With: fetch`; the session cookie
 is `__Host-pcc_session`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`.
 
 ## Production checklist
 
-Deployment requires the Cloudflare account owner:
+Deployment requires the Cloudflare account owner. The full readiness record, secrets matrix and backup
+runbook are in [docs/08-deployment.md](./docs/08-deployment.md) section 15.
 
-1. `npx wrangler login` or create a scoped `CLOUDFLARE_API_TOKEN`.
+1. `npx wrangler login` (or set a scoped `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`).
 2. `npx wrangler d1 create portfolio-control-center-db` and replace the placeholder `database_id` in
    `wrangler.jsonc`.
-3. `npx wrangler d1 migrations apply portfolio-control-center-db --remote`.
-4. Set `AUTH_TOTP_SECRET`, `AUTH_SESSION_KEY` and `AUTH_USER_EMAIL` with `npx wrangler secret put`.
-5. Run `npm run deploy`.
-6. Add the generated `otpauth://` URI to the authenticator app and generate backup codes after the
-   first login.
-7. For GitHub Actions deploys, add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as repository
-   secrets and run the **Deploy production** workflow with confirmation `deploy`.
+3. Take a Time Travel bookmark and export the existing database before any migration.
+4. `npx wrangler d1 migrations apply portfolio-control-center-db --remote` and confirm with
+   `npx wrangler d1 migrations list portfolio-control-center-db --remote`.
+5. Set the required secrets with `npx wrangler secret put`: `AUTH_TOTP_SECRET`, `AUTH_SESSION_KEY`,
+   `AUTH_USER_EMAIL`. Optionally set `AUTH_USER_NAME`, `FINNHUB_API_KEY` and `TWELVE_DATA_API_KEY`.
+6. Run `npm run deploy` (or the manual **Deploy production** workflow with confirmation `deploy`).
+7. Verify `GET /api/health` returns `ok`, log in with TOTP, and confirm a protected route rejects
+   unauthenticated requests.
+8. Generate backup codes once and store them offline. Store `AUTH_*` secrets in a password manager.
+9. Run the scratch-database restore drill against remote (section 9.3).
 
-No deployment has been performed by this repository yet; there is no production URL.
+No production deployment has been performed by this repository yet; the remote migration state is
+unknown and there is no production URL.
 
 ## Project structure
 
 ```text
 src/
-  application/          # later phases: use cases
-  domain/               # later phases: financial rules
+  application/          # use cases: ledger, valuation, market data, dashboard, watchlists, screener
+  domain/               # ledger, FIFO, decimal money, dates, market types
   http/                 # Hono app, routes, middleware, DTOs
   infrastructure/
     auth/               # TOTP, sessions, backup codes, rate limiting
     db/                 # Drizzle schema, client, generated migrations
+    market/             # optional provider adapters
   shared/               # API contracts shared by Worker and SPA
-  web/                  # React SPA, pages, API client, styles
+  web/                  # React SPA, pages, components, API client, styles
 public/                 # static headers and robots policy
 tests/                  # unit and Worker integration tests
 docs/                   # architecture and delivery documentation
 scripts/                # local-only tooling
 ```
-
-The domain and application folders are intentionally empty in Phase 0.
 
 ## Documentation
 
