@@ -18,6 +18,10 @@ import {
   ledgerQuerySchema,
   marketDividendQuerySchema,
   marketHistoryQuerySchema,
+  screenerQuerySchema,
+  createWatchlistSchema,
+  updateWatchlistSchema,
+  watchlistItemSchema,
   transactionQuerySchema,
   updateAccountSchema,
   updateAssetSchema,
@@ -54,8 +58,21 @@ import {
   refreshMarketDividends,
   refreshMarketFx,
 } from '../../application/market-data-service';
+import { getAssetDetail } from '../../application/asset-detail-service';
+import { getDashboardSummary } from '../../application/dashboard-service';
+import {
+  addWatchlistItem,
+  createWatchlist,
+  getWatchlistById,
+  getWatchlists,
+  removeWatchlist,
+  removeWatchlistItem,
+  renameWatchlist,
+} from '../../application/watchlist-service';
+import { runScreener } from '../../application/screener-service';
 import { createMarketDataProviders } from '../../infrastructure/market/providers';
-import type { PortfolioDetail } from '../../shared/finance-contracts';
+import type { PortfolioDetail, ScreenerCriteria } from '../../shared/finance-contracts';
+import type { ScreenerQueryDto } from '../dto/finance';
 
 export const financeRoutes = new Hono<AppEnv>();
 
@@ -344,3 +361,124 @@ financeRoutes.post('/portfolios/:portfolioId/market-data/dividends/refresh', asy
     ),
   );
 });
+
+function toScreenerCriteria(input: ScreenerQueryDto): ScreenerCriteria {
+  return {
+    assetType: input.assetType ?? null,
+    market: input.market ?? null,
+    currency: input.currency ?? null,
+    query: input.query ?? null,
+    peMin: input.peMin ?? null,
+    peMax: input.peMax ?? null,
+    changePercentMin: input.changePercentMin ?? null,
+    changePercentMax: input.changePercentMax ?? null,
+    week52PositionMin: input.week52PositionMin ?? null,
+    week52PositionMax: input.week52PositionMax ?? null,
+  };
+}
+
+financeRoutes.get('/portfolios/:portfolioId/dashboard', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  return c.json(await getDashboardSummary(db, c.get('user').id, portfolioId, c.env));
+});
+
+financeRoutes.get('/portfolios/:portfolioId/assets/:assetId', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const assetId = requireParam(c, 'assetId');
+  return c.json(await getAssetDetail(db, c.get('user').id, portfolioId, assetId));
+});
+
+financeRoutes.get('/portfolios/:portfolioId/screener', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const query = parseQuery(c, screenerQuerySchema);
+  return c.json(await runScreener(db, c.get('user').id, portfolioId, toScreenerCriteria(query)));
+});
+
+financeRoutes.get('/portfolios/:portfolioId/watchlists', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  return c.json(await getWatchlists(db, c.get('user').id, portfolioId));
+});
+
+financeRoutes.post('/portfolios/:portfolioId/watchlists', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const input = await parseBody(c, createWatchlistSchema);
+  return c.json(
+    await createWatchlist(db, c.get('user').id, portfolioId, input, new Date().toISOString()),
+    201,
+  );
+});
+
+financeRoutes.get('/portfolios/:portfolioId/watchlists/:watchlistId', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const watchlistId = requireParam(c, 'watchlistId');
+  return c.json(await getWatchlistById(db, c.get('user').id, portfolioId, watchlistId));
+});
+
+financeRoutes.patch('/portfolios/:portfolioId/watchlists/:watchlistId', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const watchlistId = requireParam(c, 'watchlistId');
+  const input = await parseBody(c, updateWatchlistSchema);
+  return c.json(
+    await renameWatchlist(
+      db,
+      c.get('user').id,
+      portfolioId,
+      watchlistId,
+      input,
+      new Date().toISOString(),
+    ),
+  );
+});
+
+financeRoutes.delete('/portfolios/:portfolioId/watchlists/:watchlistId', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const watchlistId = requireParam(c, 'watchlistId');
+  await removeWatchlist(db, c.get('user').id, portfolioId, watchlistId);
+  return c.json({ deleted: true });
+});
+
+financeRoutes.post('/portfolios/:portfolioId/watchlists/:watchlistId/items', async (c) => {
+  const db = createDb(c.env.DB);
+  const portfolioId = requireParam(c, 'portfolioId');
+  const watchlistId = requireParam(c, 'watchlistId');
+  const input = await parseBody(c, watchlistItemSchema);
+  return c.json(
+    await addWatchlistItem(
+      db,
+      c.get('user').id,
+      portfolioId,
+      watchlistId,
+      input.assetId,
+      new Date().toISOString(),
+    ),
+    201,
+  );
+});
+
+financeRoutes.delete(
+  '/portfolios/:portfolioId/watchlists/:watchlistId/items/:assetId',
+  async (c) => {
+    const db = createDb(c.env.DB);
+    const portfolioId = requireParam(c, 'portfolioId');
+    const watchlistId = requireParam(c, 'watchlistId');
+    const assetId = requireParam(c, 'assetId');
+    return c.json(
+      await removeWatchlistItem(
+        db,
+        c.get('user').id,
+        portfolioId,
+        watchlistId,
+        assetId,
+        new Date().toISOString(),
+      ),
+    );
+  },
+);

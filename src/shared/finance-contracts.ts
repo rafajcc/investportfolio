@@ -613,3 +613,155 @@ export interface ApplyMarketQuoteResult {
   fxRateToBase: string;
   warnings: string[];
 }
+
+/** A user-curated list of assets to follow. Watchlists never trigger alerts or trades. */
+export interface WatchlistItem {
+  id: string;
+  watchlistId: string;
+  assetId: string;
+  assetName: string;
+  assetType: AssetType;
+  ticker: string | null;
+  isin: string | null;
+  market: string | null;
+  quoteCurrency: string;
+  addedAt: string;
+  /** Latest cached quote, with display-age quality. Null when nothing is cached. */
+  quote: MarketQuote | null;
+}
+
+export interface Watchlist {
+  id: string;
+  portfolioId: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  items: WatchlistItem[];
+}
+
+export interface ScreenerCriteria {
+  assetType: AssetType | null;
+  market: string | null;
+  currency: string | null;
+  query: string | null;
+  peMin: string | null;
+  peMax: string | null;
+  changePercentMin: string | null;
+  changePercentMax: string | null;
+  week52PositionMin: string | null;
+  week52PositionMax: string | null;
+}
+
+/**
+ * One screener row. Every market-derived field is nullable: a missing provider
+ * value is shown as unavailable and is never treated as zero.
+ */
+export interface ScreenerAsset {
+  assetId: string;
+  name: string;
+  assetType: AssetType;
+  ticker: string | null;
+  isin: string | null;
+  market: string | null;
+  country: string | null;
+  quoteCurrency: string;
+  sector: string | null;
+  industry: string | null;
+  quote: MarketQuote | null;
+  fundamentals: MarketFundamental | null;
+  peRatio: string | null;
+  priceChangePercent: string | null;
+  week52Low: string | null;
+  week52High: string | null;
+  /** Position of the latest price inside the 52-week range, 0–100. Null when unknown. */
+  week52Position: string | null;
+  missingReason: string | null;
+}
+
+export interface ScreenerResult {
+  asOf: string;
+  criteria: ScreenerCriteria;
+  total: number;
+  assets: ScreenerAsset[];
+  warnings: string[];
+}
+
+export interface AssetDetailAccountPosition {
+  accountId: string;
+  accountName: string | null;
+  institution: string | null;
+  currency: string;
+  quantity: string;
+  averageUnitCost: string;
+  totalAcquisitionCost: string;
+  remainingFifoCost: string;
+  baseRemainingFifoCost: string;
+  unrealizedResult: string | null;
+  baseUnrealizedResult: string | null;
+  valuation: PositionValuation | null;
+}
+
+export interface AssetDetail {
+  portfolioId: string;
+  baseCurrency: string;
+  asOf: string;
+  asset: Asset;
+  quote: MarketQuote | null;
+  fundamentals: MarketFundamental | null;
+  dividends: MarketDividend[];
+  /** Portfolio-level position for this asset, if any. */
+  position: Position | null;
+  accountPositions: AssetDetailAccountPosition[];
+  /** Latest valuation that backs the position, if any. */
+  valuation: PositionValuation | null;
+  /** Cached price history only; fetching is a separate explicit action. */
+  history: MarketHistoryResult;
+  warnings: string[];
+}
+
+export interface DashboardMovement {
+  assetId: string;
+  assetName: string;
+  ticker: string | null;
+  currency: string;
+  price: string | null;
+  change: string | null;
+  changePercent: string | null;
+  quality: MarketDataQuality;
+  asOf: string;
+}
+
+export interface DashboardPerformance {
+  overall: {
+    /** Unrealised result of held positions that have a valuation, in base currency. */
+    unrealizedBase: string;
+    /** Realised result recorded by the ledger, in base currency. */
+    realizedBase: string;
+    totalBase: string;
+    pricedPositions: number;
+    unpricedPositions: number;
+    note: string;
+  };
+  daily: {
+    /** Market movement of priced holdings versus the previous close, in base currency. */
+    changeBase: string;
+    /** Change relative to the covered market value. Null when nothing is covered. */
+    changePercent: string | null;
+    coveredPositions: number;
+    missingPositions: number;
+    note: string;
+  };
+}
+
+export interface DashboardSummary {
+  portfolioId: string;
+  baseCurrency: string;
+  asOf: string;
+  totalBaseValue: string;
+  pricedCount: number;
+  unpricedCount: number;
+  performance: DashboardPerformance;
+  dividends: DividendTotals;
+  movements: DashboardMovement[];
+  warnings: string[];
+}

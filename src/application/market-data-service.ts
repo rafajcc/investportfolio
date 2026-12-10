@@ -306,7 +306,7 @@ const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
 /** Age is evaluated when displayed, so a cache that was not refreshed becomes visibly stale. */
-function displayedQuoteQuality(quote: MarketQuote): MarketQuote['quality'] {
+export function displayedQuoteQuality(quote: MarketQuote): MarketQuote['quality'] {
   if (quote.quality === 'unavailable') {
     return 'unavailable';
   }

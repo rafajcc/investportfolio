@@ -6,6 +6,7 @@ import {
   type AccountType,
   type Asset,
   type AssetValuation,
+  type DashboardSummary,
   type DividendSummary,
   type FinancialAccount,
   type FxRate,
@@ -18,8 +19,13 @@ import {
   type PortfolioEvolutionPoint,
 } from '../../shared/finance-contracts';
 import { api, type ApiResult } from '../api/client';
+import { AssetDetailPanel } from '../components/AssetDetailPanel';
 import { CsvImportPanel } from '../components/CsvImportPanel';
+import { DashboardOverview } from '../components/DashboardOverview';
 import { MarketDataPanel } from '../components/MarketDataPanel';
+import { PortfolioCharts } from '../components/PortfolioCharts';
+import { ScreenerPanel } from '../components/ScreenerPanel';
+import { WatchlistPanel } from '../components/WatchlistPanel';
 import { displayMoney } from '../format';
 
 interface DashboardPageProps {
@@ -123,6 +129,8 @@ export function DashboardPage({
   const [evolution, setEvolution] = useState<PortfolioEvolutionPoint[]>([]);
   const [dividends, setDividends] = useState<DividendSummary | null>(null);
   const [netWorth, setNetWorth] = useState<NetWorthSummary | null>(null);
+  const [dashboard, setDashboard] = useState<DashboardSummary | null>(null);
+  const [assetDetailId, setAssetDetailId] = useState<string | null>(null);
   const [fxRates, setFxRates] = useState<FxRate[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
@@ -243,6 +251,7 @@ export function DashboardPage({
         evolutionResult,
         dividendResult,
         netWorthResult,
+        dashboardResult,
       ] = await Promise.all([
         api.portfolio(portfolioId),
         api.ledger(portfolioId),
@@ -251,6 +260,7 @@ export function DashboardPage({
         api.evolution(portfolioId),
         api.dividends(portfolioId),
         api.netWorth(portfolioId),
+        api.dashboard(portfolioId),
       ]);
 
       const detailData = await finish(detailResult);
@@ -260,6 +270,7 @@ export function DashboardPage({
       const evolutionData = await finish(evolutionResult);
       const dividendData = await finish(dividendResult);
       const netWorthData = await finish(netWorthResult);
+      const dashboardData = await finish(dashboardResult);
 
       if (
         !detailData ||
@@ -268,7 +279,8 @@ export function DashboardPage({
         !fxData ||
         !evolutionData ||
         !dividendData ||
-        !netWorthData
+        !netWorthData ||
+        !dashboardData
       ) {
         setStatus('error');
         return;
@@ -281,6 +293,7 @@ export function DashboardPage({
       setEvolution(evolutionData);
       setDividends(dividendData);
       setNetWorth(netWorthData);
+      setDashboard(dashboardData);
       setAccountForm((current) => ({
         ...current,
         currency: current.currency === 'EUR' ? detailData.portfolio.baseCurrency : current.currency,
@@ -319,7 +332,13 @@ export function DashboardPage({
     setHistoryFilters(EMPTY_HISTORY_FILTERS);
     setHistoryOffset(0);
     setEditingAccountId(null);
+    setAssetDetailId(null);
     setSelectedId(portfolioId);
+  };
+
+  const openAsset = (assetId: string) => {
+    setAssetDetailId(assetId);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   useEffect(() => {
@@ -338,6 +357,8 @@ export function DashboardPage({
       setEvolution([]);
       setDividends(null);
       setNetWorth(null);
+      setDashboard(null);
+      setAssetDetailId(null);
       setFxRates([]);
       setHistoryHasNext(false);
     }
@@ -791,11 +812,12 @@ export function DashboardPage({
       <main className="content">
         <section className="hero">
           <div>
-            <p className="eyebrow">Phase 1 · Ledger core</p>
+            <p className="eyebrow">Phase 5 · Application features</p>
             <h1>{selectedPortfolio?.name ?? 'Your portfolios'}</h1>
             <p className="muted hero-copy">
-              Append-only transactions, account-scoped FIFO, derived cash per currency and manual
-              valuations. No market data is fetched and no price is invented.
+              Append-only transactions, account-scoped FIFO, derived cash and multi-currency net
+              worth. Market data is optional and only shown when cached; no price or performance is
+              invented.
             </p>
           </div>
           <div className="hero-pills">
@@ -824,6 +846,19 @@ export function DashboardPage({
               Try again
             </button>
           </section>
+        ) : null}
+
+        {assetDetailId && selectedId ? (
+          <AssetDetailPanel
+            key={`${selectedId}:${assetDetailId}`}
+            portfolioId={selectedId}
+            assetId={assetDetailId}
+            onClose={() => setAssetDetailId(null)}
+          />
+        ) : null}
+
+        {dashboard && selectedId ? (
+          <DashboardOverview summary={dashboard} onOpenAsset={openAsset} />
         ) : null}
 
         <div className="grid">
@@ -1652,6 +1687,32 @@ export function DashboardPage({
               </table>
             </div>
           </section>
+        ) : null}
+
+        {netWorth ? (
+          <PortfolioCharts
+            netWorth={netWorth}
+            evolution={evolution}
+            baseCurrency={netWorth.baseCurrency}
+          />
+        ) : null}
+
+        {selectedId ? (
+          <WatchlistPanel
+            key={`watchlists:${selectedId}`}
+            portfolioId={selectedId}
+            assets={assets}
+            disabled={archived}
+            onOpenAsset={openAsset}
+          />
+        ) : null}
+
+        {selectedId ? (
+          <ScreenerPanel
+            key={`screener:${selectedId}`}
+            portfolioId={selectedId}
+            onOpenAsset={openAsset}
+          />
         ) : null}
 
         <section className="card card-wide section-gap" aria-labelledby="fx-title">

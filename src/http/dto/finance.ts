@@ -253,6 +253,43 @@ export const applyMarketQuoteSchema = z.object({
   allowManualOverwrite: z.boolean().optional(),
 });
 
+const watchlistName = z
+  .string()
+  .trim()
+  .min(1, 'Watchlist name is required.')
+  .max(120, 'Watchlist name is too long.');
+
+export const createWatchlistSchema = z.object({
+  name: watchlistName,
+});
+
+export const updateWatchlistSchema = z.object({
+  name: watchlistName,
+});
+
+export const watchlistItemSchema = z.object({
+  assetId: z.string().min(1).max(64),
+});
+
+const optionalDecimalQuery = z
+  .string()
+  .trim()
+  .regex(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/u, 'Enter a valid decimal value.')
+  .optional();
+
+export const screenerQuerySchema = z.object({
+  assetType: z.enum(ASSET_TYPES).optional(),
+  market: optionalText(32),
+  currency: optionalCurrency,
+  query: optionalText(120),
+  peMin: optionalDecimalQuery,
+  peMax: optionalDecimalQuery,
+  changePercentMin: optionalDecimalQuery,
+  changePercentMax: optionalDecimalQuery,
+  week52PositionMin: optionalDecimalQuery,
+  week52PositionMax: optionalDecimalQuery,
+});
+
 export const csvPreviewSchema = z.object({
   csvText: z
     .string()
@@ -286,3 +323,7 @@ export type CsvImportDto = z.infer<typeof csvImportSchema>;
 export type MarketHistoryQueryDto = z.infer<typeof marketHistoryQuerySchema>;
 export type MarketDividendQueryDto = z.infer<typeof marketDividendQuerySchema>;
 export type ApplyMarketQuoteDto = z.infer<typeof applyMarketQuoteSchema>;
+export type CreateWatchlistDto = z.infer<typeof createWatchlistSchema>;
+export type UpdateWatchlistDto = z.infer<typeof updateWatchlistSchema>;
+export type WatchlistItemDto = z.infer<typeof watchlistItemSchema>;
+export type ScreenerQueryDto = z.infer<typeof screenerQuerySchema>;

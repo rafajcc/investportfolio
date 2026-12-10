@@ -8,9 +8,11 @@ import type {
 import type {
   ApplyMarketQuoteResult,
   Asset,
+  AssetDetail,
   AssetValuation,
   CsvImportPreview,
   CsvImportResult,
+  DashboardSummary,
   DividendSummary,
   FinancialAccount,
   FxRate,
@@ -25,6 +27,8 @@ import type {
   Portfolio,
   PortfolioDetail,
   PortfolioEvolutionPoint,
+  ScreenerResult,
+  Watchlist,
 } from '../../shared/finance-contracts';
 
 export type ApiResult<T> =
@@ -367,5 +371,81 @@ export const api = {
     request<ApplyMarketQuoteResult>(
       `/api/portfolios/${encodeURIComponent(portfolioId)}/market-data/quotes/apply`,
       { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  dashboard: (portfolioId: string) =>
+    request<DashboardSummary>(`/api/portfolios/${encodeURIComponent(portfolioId)}/dashboard`),
+
+  assetDetail: (portfolioId: string, assetId: string) =>
+    request<AssetDetail>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/assets/${encodeURIComponent(assetId)}`,
+    ),
+
+  screener: (
+    portfolioId: string,
+    filters: {
+      assetType?: string;
+      market?: string;
+      currency?: string;
+      query?: string;
+      peMin?: string;
+      peMax?: string;
+      changePercentMin?: string;
+      changePercentMax?: string;
+      week52PositionMin?: string;
+      week52PositionMax?: string;
+    } = {},
+  ) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value !== undefined && value !== '') {
+        params.set(key, value);
+      }
+    }
+    const query = params.toString();
+    return request<ScreenerResult>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/screener${query ? `?${query}` : ''}`,
+    );
+  },
+
+  watchlists: (portfolioId: string) =>
+    request<Watchlist[]>(`/api/portfolios/${encodeURIComponent(portfolioId)}/watchlists`),
+
+  createWatchlist: (portfolioId: string, name: string) =>
+    request<Watchlist>(`/api/portfolios/${encodeURIComponent(portfolioId)}/watchlists`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+
+  updateWatchlist: (portfolioId: string, watchlistId: string, name: string) =>
+    request<Watchlist>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/watchlists/${encodeURIComponent(
+        watchlistId,
+      )}`,
+      { method: 'PATCH', body: JSON.stringify({ name }) },
+    ),
+
+  deleteWatchlist: (portfolioId: string, watchlistId: string) =>
+    request<{ deleted: boolean }>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/watchlists/${encodeURIComponent(
+        watchlistId,
+      )}`,
+      { method: 'DELETE' },
+    ),
+
+  addWatchlistItem: (portfolioId: string, watchlistId: string, assetId: string) =>
+    request<Watchlist>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/watchlists/${encodeURIComponent(
+        watchlistId,
+      )}/items`,
+      { method: 'POST', body: JSON.stringify({ assetId }) },
+    ),
+
+  removeWatchlistItem: (portfolioId: string, watchlistId: string, assetId: string) =>
+    request<Watchlist>(
+      `/api/portfolios/${encodeURIComponent(portfolioId)}/watchlists/${encodeURIComponent(
+        watchlistId,
+      )}/items/${encodeURIComponent(assetId)}`,
+      { method: 'DELETE' },
     ),
 };

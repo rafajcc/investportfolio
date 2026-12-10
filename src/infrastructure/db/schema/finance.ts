@@ -433,6 +433,42 @@ export const marketFxRates = sqliteTable(
 );
 
 /**
+ * User-curated watchlists. They are scoped to a portfolio for ownership and
+ * contain only asset references; no alerts, notifications or trades.
+ */
+export const watchlists = sqliteTable(
+  'watchlists',
+  {
+    id: text('id').primaryKey(),
+    portfolioId: text('portfolio_id')
+      .notNull()
+      .references(() => portfolios.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('idx_watchlists_portfolio').on(table.portfolioId, table.createdAt)],
+);
+
+export const watchlistItems = sqliteTable(
+  'watchlist_items',
+  {
+    id: text('id').primaryKey(),
+    watchlistId: text('watchlist_id')
+      .notNull()
+      .references(() => watchlists.id, { onDelete: 'cascade' }),
+    assetId: text('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('watchlist_items_unique').on(table.watchlistId, table.assetId),
+    index('idx_watchlist_items_watchlist').on(table.watchlistId, table.createdAt),
+  ],
+);
+
+/**
  * Append-only audit trail for financial writes. It stores identifiers and a
  * non-sensitive metadata payload, never amounts or secrets.
  */
@@ -472,5 +508,9 @@ export type MarketDividendRow = typeof marketDividends.$inferSelect;
 export type NewMarketDividendRow = typeof marketDividends.$inferInsert;
 export type MarketFxRateRow = typeof marketFxRates.$inferSelect;
 export type NewMarketFxRateRow = typeof marketFxRates.$inferInsert;
+export type WatchlistRow = typeof watchlists.$inferSelect;
+export type NewWatchlistRow = typeof watchlists.$inferInsert;
+export type WatchlistItemRow = typeof watchlistItems.$inferSelect;
+export type NewWatchlistItemRow = typeof watchlistItems.$inferInsert;
 export type AuditLogRow = typeof auditLog.$inferSelect;
 export type NewAuditLogRow = typeof auditLog.$inferInsert;

@@ -2,46 +2,15 @@ import { useCallback, useEffect, useState } from 'react';
 import type {
   MarketAssetView,
   MarketDataOverview,
-  MarketDataQuality,
-  MarketFundamental,
   MarketHistoryResult,
-  MarketQuote,
 } from '../../shared/finance-contracts';
 import { api } from '../api/client';
+import { formatPercent, formatTimestamp, priceRange, QUALITY_LABELS } from '../market-format';
 
 interface MarketDataPanelProps {
   portfolioId: string;
   disabled: boolean;
   onApplied: () => Promise<void> | void;
-}
-
-const QUALITY_LABELS: Record<MarketDataQuality, string> = {
-  live: 'Live',
-  delayed: 'Delayed',
-  last_available: 'Last available',
-  stale: 'Stale',
-  unavailable: 'Unavailable',
-};
-
-function formatTimestamp(value: string): string {
-  if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
-    return value;
-  }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toISOString().replace('T', ' ').slice(0, 16);
-}
-
-function percent(value: string | null): string {
-  return value === null ? '—' : `${value}%`;
-}
-
-function range(fundamentals: MarketFundamental | null, quote: MarketQuote | null): string {
-  const low = fundamentals?.week52Low ?? quote?.week52Low ?? null;
-  const high = fundamentals?.week52High ?? quote?.week52High ?? null;
-  if (low === null && high === null) {
-    return '—';
-  }
-  return `${low ?? '—'} – ${high ?? '—'}`;
 }
 
 function AssetRowView({
@@ -69,14 +38,14 @@ function AssetRowView({
       <td className="numeric">
         {quote ? `${quote.price} ${quote.currency}` : '—'}
         {quote?.changePercent ? (
-          <div className="muted tiny">{percent(quote.changePercent)}</div>
+          <div className="muted tiny">{formatPercent(quote.changePercent)}</div>
         ) : null}
       </td>
       <td>
         {quote ? QUALITY_LABELS[quote.quality] : 'Unavailable'}
         {quote ? <div className="muted tiny">{formatTimestamp(quote.asOf)}</div> : null}
       </td>
-      <td>{range(fundamentals, quote)}</td>
+      <td>{priceRange(fundamentals, quote)}</td>
       <td className="numeric">{fundamentals?.peRatio ?? '—'}</td>
       <td>
         {view.missingReason ? (
