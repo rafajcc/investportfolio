@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "portfolio-control-center-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "59da3ae4-3724-4294-b325-83cade6d9751",
       "migrations_dir": "src/infrastructure/db/migrations",
     },
   ],
