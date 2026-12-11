@@ -22,11 +22,15 @@ import { api, type ApiResult } from '../api/client';
 import { AssetDetailPanel } from '../components/AssetDetailPanel';
 import { CsvImportPanel } from '../components/CsvImportPanel';
 import { DashboardOverview } from '../components/DashboardOverview';
+import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { MarketDataPanel } from '../components/MarketDataPanel';
 import { PortfolioCharts } from '../components/PortfolioCharts';
 import { ScreenerPanel } from '../components/ScreenerPanel';
 import { WatchlistPanel } from '../components/WatchlistPanel';
 import { displayMoney } from '../format';
+import { getLocale } from '../locale';
+import { localizeDecimal } from '../market-format';
+import { useI18n } from '../i18n';
 
 interface DashboardPageProps {
   session: SessionResponse;
@@ -60,7 +64,7 @@ function today(): string {
 }
 
 function displayQuantity(value: string | null): string {
-  return value === null || value === '' ? '—' : value;
+  return value === null || value === '' ? '—' : localizeDecimal(value);
 }
 
 function formatDate(value: string): string {
@@ -68,14 +72,14 @@ function formatDate(value: string): string {
   return year && month && day ? `${day}/${month}/${year}` : value;
 }
 
-const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
-
 function formatDateTime(value: string): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : dateTimeFormatter.format(date);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat(getLocale(), {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(date);
 }
 
 type BackupCodeState =
@@ -135,6 +139,7 @@ export function DashboardPage({
   onLogoutAll,
   onSessionExpired,
 }: DashboardPageProps) {
+  const { t } = useI18n();
   const [portfolios, setPortfolios] = useState<Portfolio[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [detail, setDetail] = useState<PortfolioDetail | null>(null);
@@ -406,7 +411,7 @@ export function DashboardPage({
     );
     if (data) {
       setPortfolioForm({ name: '', baseCurrency: 'EUR' });
-      setNotice('Portfolio created.');
+      setNotice(t('Portfolio created.'));
       await loadPortfolios();
       setSelectedId(data.id);
     }
@@ -425,7 +430,7 @@ export function DashboardPage({
     );
     await loadPortfolios();
     await refreshPortfolio(
-      selectedPortfolio.isArchived ? 'Portfolio restored.' : 'Portfolio archived.',
+      selectedPortfolio.isArchived ? t('Portfolio restored.') : t('Portfolio archived.'),
     );
     setBusy(false);
   };
@@ -446,7 +451,7 @@ export function DashboardPage({
     );
     if (data) {
       setAccountForm((current) => ({ ...current, name: '', institution: '' }));
-      await refreshPortfolio('Financial account created.');
+      await refreshPortfolio(t('Financial account created.'));
     }
     setBusy(false);
   };
@@ -477,7 +482,7 @@ export function DashboardPage({
     );
     if (data) {
       setEditingAccountId(null);
-      await refreshPortfolio('Financial account updated.');
+      await refreshPortfolio(t('Financial account updated.'));
     }
     setBusy(false);
   };
@@ -493,7 +498,7 @@ export function DashboardPage({
     if (data) {
       setEditingAccountId((current) => (current === account.id ? null : current));
       await refreshPortfolio(
-        account.isArchived ? 'Financial account restored.' : 'Financial account archived.',
+        account.isArchived ? t('Financial account restored.') : t('Financial account archived.'),
       );
     }
     setBusy(false);
@@ -527,7 +532,7 @@ export function DashboardPage({
       }));
       await loadAssets();
       setValuationForm((current) => ({ ...current, assetId: data.id }));
-      setNotice('Asset created in the catalog.');
+      setNotice(t('Asset created in the catalog.'));
     }
     setBusy(false);
   };
@@ -553,7 +558,7 @@ export function DashboardPage({
         assetType: assetEditForm.assetType,
         isManualValuation: assetEditForm.isManualValuation,
       }),
-      'Asset updated.',
+      t('Asset updated.'),
     );
     if (data) {
       setEditingAssetId(null);
@@ -608,7 +613,7 @@ export function DashboardPage({
     setBusy(true);
     const data = await finish(
       await api.createTransaction(selectedId, payload),
-      'Transaction appended to the ledger.',
+      t('Transaction appended to the ledger.'),
     );
     if (data) {
       setTxForm((current) => ({
@@ -630,7 +635,7 @@ export function DashboardPage({
     setBusy(true);
     const data = await finish(
       await api.createCorrection(selectedId, transactionId, payload),
-      'Correction recorded as an append-only adjustment.',
+      t('Correction recorded as an append-only adjustment.'),
     );
     if (data) {
       setCorrectionId(null);
@@ -689,7 +694,7 @@ export function DashboardPage({
     setBusy(true);
     const data = await finish(
       await api.upsertValuation(selectedId, payload),
-      'Manual valuation saved.',
+      t('Manual valuation saved.'),
     );
     if (data) {
       setValuationForm((current) => ({
@@ -716,7 +721,7 @@ export function DashboardPage({
         rateDate: fxForm.rateDate,
         note: nonEmpty(fxForm.note),
       }),
-      'Manual FX rate saved.',
+      t('Manual FX rate saved.'),
     );
     if (data) {
       setFxForm((current) => ({ ...current, rate: '', note: '' }));
@@ -811,22 +816,23 @@ export function DashboardPage({
       <header className="topbar">
         <div className="topbar-brand">
           <span className="brand-mark small-mark" aria-hidden="true">
-            PCC
+            {t('PCC')}
           </span>
           <div>
-            <p className="topbar-title">Portfolio Control Center</p>
-            <p className="muted tiny">Ledger, FIFO and multi-currency cash</p>
+            <p className="topbar-title">{t('Portfolio Control Center')}</p>
+            <p className="muted tiny">{t('Ledger, FIFO and multi-currency cash')}</p>
           </div>
         </div>
         <div className="topbar-actions">
+          <LanguageSwitcher />
           <label className="portfolio-select">
-            <span className="muted tiny">Portfolio</span>
+            <span className="muted tiny">{t('Portfolio')}</span>
             <select value={selectedId} onChange={(event) => selectPortfolio(event.target.value)}>
-              <option value="">Select…</option>
+              <option value="">{t('Select…')}</option>
               {portfolios.map((portfolio) => (
                 <option key={portfolio.id} value={portfolio.id}>
                   {portfolio.name}
-                  {portfolio.isArchived ? ' (archived)' : ''}
+                  {portfolio.isArchived ? t('(archived)') : ''}
                 </option>
               ))}
             </select>
@@ -835,10 +841,10 @@ export function DashboardPage({
             {session.user.displayName ?? session.user.email}
           </span>
           <button type="button" className="button ghost" onClick={() => void onLogoutAll()}>
-            Sign out everywhere
+            {t('Sign out everywhere')}
           </button>
           <button type="button" className="button ghost" onClick={() => void onLogout()}>
-            Sign out
+            {t('Sign out')}
           </button>
         </div>
       </header>
@@ -846,25 +852,27 @@ export function DashboardPage({
       <main className="content">
         <section className="hero">
           <div>
-            <p className="eyebrow">Phase 5 · Application features</p>
-            <h1>{selectedPortfolio?.name ?? 'Your portfolios'}</h1>
+            <p className="eyebrow">{t('Phase 5 · Application features')}</p>
+            <h1>{selectedPortfolio?.name ?? t('Your portfolios')}</h1>
             <p className="muted hero-copy">
-              Append-only transactions, account-scoped FIFO, derived cash and multi-currency net
-              worth. Market data is optional and only shown when cached; no price or performance is
-              invented.
+              {t(
+                'Append-only transactions, account-scoped FIFO, derived cash and multi-currency net worth. Market data is optional and only shown when cached; no price or performance is invented.',
+              )}
             </p>
           </div>
           <div className="hero-pills">
-            <span className="status-pill">Base {baseCurrency}</span>
+            <span className="status-pill">
+              {t('Base')} {baseCurrency}
+            </span>
             <span className={`status-pill ${archived ? '' : 'ok'}`}>
-              {archived ? 'Archived' : status === 'ready' ? 'Ledger loaded' : 'Loading'}
+              {archived ? t('Archived') : status === 'ready' ? t('Ledger loaded') : t('Loading')}
             </span>
           </div>
         </section>
 
         {error ? (
           <p className="form-error" role="alert">
-            {error}
+            {t(error)}
           </p>
         ) : null}
         {notice ? (
@@ -875,9 +883,9 @@ export function DashboardPage({
 
         {status === 'error' ? (
           <section className="card">
-            <h2>Data could not be loaded</h2>
+            <h2>{t('Data could not be loaded')}</h2>
             <button type="button" className="button primary" onClick={() => void loadPortfolios()}>
-              Try again
+              {t('Try again')}
             </button>
           </section>
         ) : null}
@@ -897,8 +905,8 @@ export function DashboardPage({
 
         <div className="grid">
           <section className="card" aria-labelledby="portfolio-title">
-            <p className="eyebrow">Scope</p>
-            <h2 id="portfolio-title">Portfolios</h2>
+            <p className="eyebrow">{t('Scope')}</p>
+            <h2 id="portfolio-title">{t('Portfolios')}</h2>
             <ul className="compact-list">
               {portfolios.map((portfolio) => (
                 <li key={portfolio.id}>
@@ -910,28 +918,30 @@ export function DashboardPage({
                     <span>{portfolio.name}</span>
                     <span className="muted tiny">
                       {portfolio.baseCurrency}
-                      {portfolio.isArchived ? ' · archived' : ''}
+                      {portfolio.isArchived ? t('· archived') : ''}
                     </span>
                   </button>
                 </li>
               ))}
-              {portfolios.length === 0 ? <li className="muted small">No portfolios yet.</li> : null}
+              {portfolios.length === 0 ? (
+                <li className="muted small">{t('No portfolios yet.')}</li>
+              ) : null}
             </ul>
 
             <form className="stack-form" onSubmit={(event) => void handleCreatePortfolio(event)}>
               <label>
-                New portfolio
+                {t('New portfolio')}
                 <input
                   value={portfolioForm.name}
                   onChange={(event) =>
                     setPortfolioForm((current) => ({ ...current, name: event.target.value }))
                   }
-                  placeholder="Core holdings"
+                  placeholder={t('Core holdings')}
                   required
                 />
               </label>
               <label>
-                Base currency
+                {t('Base currency')}
                 <input
                   value={portfolioForm.baseCurrency}
                   maxLength={3}
@@ -944,17 +954,19 @@ export function DashboardPage({
                 />
               </label>
               <button type="submit" className="button secondary" disabled={busy}>
-                Create portfolio
+                {t('Create portfolio')}
               </button>
             </form>
 
             {selectedPortfolio ? (
               <>
                 <p className="muted small">
-                  Base currency: <strong>{selectedPortfolio.baseCurrency}</strong>.{' '}
+                  {t('Base currency:')} <strong>{selectedPortfolio.baseCurrency}</strong>.{' '}
                   {transactions.length > 0 || valuations.length > 0
-                    ? 'It is locked because transactions or valuations already exist; historical rows keep the base currency they were recorded with.'
-                    : 'It can still be changed while the ledger is empty.'}
+                    ? t(
+                        'It is locked because transactions or valuations already exist; historical rows keep the base currency they were recorded with.',
+                      )
+                    : t('It can still be changed while the ledger is empty.')}
                 </p>
                 <button
                   type="button"
@@ -962,18 +974,19 @@ export function DashboardPage({
                   onClick={() => void handleArchive()}
                   disabled={busy}
                 >
-                  {selectedPortfolio.isArchived ? 'Restore portfolio' : 'Archive portfolio'}
+                  {selectedPortfolio.isArchived ? t('Restore portfolio') : t('Archive portfolio')}
                 </button>
               </>
             ) : null}
           </section>
 
           <section className="card" aria-labelledby="accounts-title">
-            <p className="eyebrow">Custody</p>
-            <h2 id="accounts-title">Financial accounts</h2>
+            <p className="eyebrow">{t('Custody')}</p>
+            <h2 id="accounts-title">{t('Financial accounts')}</h2>
             <p className="muted small">
-              Cash is derived per account and currency. Accounts can represent brokers, banks,
-              pension providers or cash wallets.
+              {t(
+                'Cash is derived per account and currency. Accounts can represent brokers, banks, pension providers or cash wallets.',
+              )}
             </p>
             <ul className="compact-list">
               {accounts.map((account) => (
@@ -981,7 +994,7 @@ export function DashboardPage({
                   <div>
                     <span>{account.name}</span>
                     {account.isArchived ? (
-                      <span className="type-badge archived-badge">archived</span>
+                      <span className="type-badge archived-badge">{t('archived')}</span>
                     ) : null}
                     <span className="muted tiny account-meta">
                       {account.accountType} · {account.currency}
@@ -999,7 +1012,7 @@ export function DashboardPage({
                       }
                       disabled={busy}
                     >
-                      {editingAccountId === account.id ? 'Close' : 'Edit'}
+                      {editingAccountId === account.id ? t('Close') : t('Edit')}
                     </button>
                     <button
                       type="button"
@@ -1007,7 +1020,7 @@ export function DashboardPage({
                       onClick={() => void handleArchiveAccount(account)}
                       disabled={busy}
                     >
-                      {account.isArchived ? 'Restore' : 'Archive'}
+                      {account.isArchived ? t('Restore') : t('Archive')}
                     </button>
                   </div>
                   {editingAccountId === account.id ? (
@@ -1016,7 +1029,7 @@ export function DashboardPage({
                       onSubmit={(event) => void handleUpdateAccount(event)}
                     >
                       <label>
-                        Account name
+                        {t('Account name')}
                         <input
                           value={accountEditForm.name}
                           onChange={(event) =>
@@ -1030,7 +1043,7 @@ export function DashboardPage({
                       </label>
                       <div className="field-row">
                         <label>
-                          Type
+                          {t('Type')}
                           <select
                             value={accountEditForm.accountType}
                             onChange={(event) =>
@@ -1048,7 +1061,7 @@ export function DashboardPage({
                           </select>
                         </label>
                         <label>
-                          Currency
+                          {t('Currency')}
                           <input
                             value={accountEditForm.currency}
                             maxLength={3}
@@ -1062,7 +1075,7 @@ export function DashboardPage({
                         </label>
                       </div>
                       <label>
-                        Institution (optional)
+                        {t('Institution (optional)')}
                         <input
                           value={accountEditForm.institution}
                           onChange={(event) =>
@@ -1075,39 +1088,41 @@ export function DashboardPage({
                       </label>
                       <div className="row-actions">
                         <button type="submit" className="button secondary" disabled={busy}>
-                          Save account
+                          {t('Save account')}
                         </button>
                         <button
                           type="button"
                           className="button ghost"
                           onClick={() => setEditingAccountId(null)}
                         >
-                          Cancel
+                          {t('Cancel')}
                         </button>
                       </div>
                     </form>
                   ) : null}
                 </li>
               ))}
-              {accounts.length === 0 ? <li className="muted small">No accounts yet.</li> : null}
+              {accounts.length === 0 ? (
+                <li className="muted small">{t('No accounts yet.')}</li>
+              ) : null}
             </ul>
 
             <form className="stack-form" onSubmit={(event) => void handleCreateAccount(event)}>
               <label>
-                Account name
+                {t('Account name')}
                 <input
                   value={accountForm.name}
                   onChange={(event) =>
                     setAccountForm((current) => ({ ...current, name: event.target.value }))
                   }
-                  placeholder="DEGIRO"
+                  placeholder={t('DEGIRO')}
                   required
                   disabled={!selectedId}
                 />
               </label>
               <div className="field-row">
                 <label>
-                  Type
+                  {t('Type')}
                   <select
                     value={accountForm.accountType}
                     onChange={(event) =>
@@ -1125,7 +1140,7 @@ export function DashboardPage({
                   </select>
                 </label>
                 <label>
-                  Currency
+                  {t('Currency')}
                   <input
                     value={accountForm.currency}
                     maxLength={3}
@@ -1139,7 +1154,7 @@ export function DashboardPage({
                 </label>
               </div>
               <label>
-                Institution (optional)
+                {t('Institution (optional)')}
                 <input
                   value={accountForm.institution}
                   onChange={(event) =>
@@ -1148,18 +1163,18 @@ export function DashboardPage({
                 />
               </label>
               <button type="submit" className="button secondary" disabled={busy || !selectedId}>
-                Add account
+                {t('Add account')}
               </button>
             </form>
           </section>
 
           <section className="card" aria-labelledby="assets-title">
-            <p className="eyebrow">Catalog</p>
-            <h2 id="assets-title">Assets</h2>
+            <p className="eyebrow">{t('Catalog')}</p>
+            <h2 id="assets-title">{t('Assets')}</h2>
             <p className="muted small">
-              ISIN is unique when supplied. The catalog is global and extensible to pensions,
-              deposits, physical gold and other wealth assets. Edit an asset here; record its value
-              below as a total or unit valuation without creating a transaction.
+              {t(
+                'ISIN is unique when supplied. The catalog is global and extensible to pensions, deposits, physical gold and other wealth assets. Edit an asset here; record its value below as a total or unit valuation without creating a transaction.',
+              )}
             </p>
             <ul className="compact-list scroll-list">
               {assets.map((asset) => (
@@ -1169,7 +1184,7 @@ export function DashboardPage({
                     <span className="muted tiny account-meta">
                       {asset.assetType} · {asset.quoteCurrency}
                       {asset.isin ? ` · ${asset.isin}` : ''}
-                      {asset.isManualValuation ? ' · manual valuation' : ''}
+                      {asset.isManualValuation ? t('· manual valuation') : ''}
                     </span>
                   </div>
                   <div className="row-actions">
@@ -1183,7 +1198,7 @@ export function DashboardPage({
                       }
                       disabled={busy}
                     >
-                      {editingAssetId === asset.id ? 'Close' : 'Edit'}
+                      {editingAssetId === asset.id ? t('Close') : t('Edit')}
                     </button>
                   </div>
                   {editingAssetId === asset.id ? (
@@ -1192,7 +1207,7 @@ export function DashboardPage({
                       onSubmit={(event) => void handleUpdateAsset(event)}
                     >
                       <label>
-                        Asset name
+                        {t('Asset name')}
                         <input
                           value={assetEditForm.name}
                           onChange={(event) =>
@@ -1205,7 +1220,7 @@ export function DashboardPage({
                         />
                       </label>
                       <label>
-                        Type
+                        {t('Type')}
                         <select
                           value={assetEditForm.assetType}
                           onChange={(event) =>
@@ -1233,42 +1248,42 @@ export function DashboardPage({
                             }))
                           }
                         />
-                        Valued manually (no market price expected)
+                        {t('Valued manually (no market price expected)')}
                       </label>
                       <div className="row-actions">
                         <button type="submit" className="button secondary" disabled={busy}>
-                          Save asset
+                          {t('Save asset')}
                         </button>
                         <button
                           type="button"
                           className="button ghost"
                           onClick={() => setEditingAssetId(null)}
                         >
-                          Cancel
+                          {t('Cancel')}
                         </button>
                       </div>
                     </form>
                   ) : null}
                 </li>
               ))}
-              {assets.length === 0 ? <li className="muted small">No assets yet.</li> : null}
+              {assets.length === 0 ? <li className="muted small">{t('No assets yet.')}</li> : null}
             </ul>
 
             <form className="stack-form" onSubmit={(event) => void handleCreateAsset(event)}>
               <label>
-                Asset name
+                {t('Asset name')}
                 <input
                   value={assetForm.name}
                   onChange={(event) =>
                     setAssetForm((current) => ({ ...current, name: event.target.value }))
                   }
-                  placeholder="iShares Core MSCI World"
+                  placeholder={t('iShares Core MSCI World')}
                   required
                 />
               </label>
               <div className="field-row">
                 <label>
-                  Type
+                  {t('Type')}
                   <select
                     value={assetForm.assetType}
                     onChange={(event) =>
@@ -1283,7 +1298,7 @@ export function DashboardPage({
                   </select>
                 </label>
                 <label>
-                  Quote currency
+                  {t('Quote currency')}
                   <input
                     value={assetForm.quoteCurrency}
                     maxLength={3}
@@ -1298,7 +1313,7 @@ export function DashboardPage({
               </div>
               <div className="field-row">
                 <label>
-                  Ticker
+                  {t('Ticker')}
                   <input
                     value={assetForm.ticker}
                     onChange={(event) =>
@@ -1307,7 +1322,7 @@ export function DashboardPage({
                   />
                 </label>
                 <label>
-                  ISIN
+                  {t('ISIN')}
                   <input
                     value={assetForm.isin}
                     onChange={(event) =>
@@ -1318,7 +1333,7 @@ export function DashboardPage({
               </div>
               <div className="field-row">
                 <label>
-                  Market
+                  {t('Market')}
                   <input
                     value={assetForm.market}
                     onChange={(event) =>
@@ -1327,7 +1342,7 @@ export function DashboardPage({
                   />
                 </label>
                 <label>
-                  Country
+                  {t('Country')}
                   <input
                     value={assetForm.country}
                     maxLength={2}
@@ -1351,20 +1366,21 @@ export function DashboardPage({
                     }))
                   }
                 />
-                Valued manually (no market price expected)
+                {t('Valued manually (no market price expected)')}
               </label>
               <button type="submit" className="button secondary" disabled={busy}>
-                Add asset
+                {t('Add asset')}
               </button>
             </form>
           </section>
 
           <section className="card" aria-labelledby="valuation-title">
-            <p className="eyebrow">Valuation</p>
-            <h2 id="valuation-title">Manual valuations</h2>
+            <p className="eyebrow">{t('Valuation')}</p>
+            <h2 id="valuation-title">{t('Manual valuations')}</h2>
             <p className="muted small">
-              A valuation is a user assertion, not an observed market price. Unrealized results stay
-              empty until one exists for the asset.
+              {t(
+                'A valuation is a user assertion, not an observed market price. Unrealized results stay empty until one exists for the asset.',
+              )}
             </p>
             <ul className="compact-list scroll-list">
               {valuations.slice(0, 8).map((valuation) => (
@@ -1377,9 +1393,9 @@ export function DashboardPage({
                         : displayMoney(valuation.unitPrice, valuation.currency)}
                     </span>
                     <span className="muted tiny account-meta">
-                      {valuation.valuationKind === 'total' ? 'total' : 'unit'} ·{' '}
+                      {valuation.valuationKind === 'total' ? t('total') : t('unit')} ·{' '}
                       {formatDate(valuation.valuationDate)}
-                      {valuation.valuationDate < staleValuationCutoff ? ' · outdated' : ''}
+                      {valuation.valuationDate < staleValuationCutoff ? t('· outdated') : ''}
                     </span>
                   </div>
                   <div className="row-actions">
@@ -1389,19 +1405,19 @@ export function DashboardPage({
                       onClick={() => handleValuationEdit(valuation)}
                       disabled={busy}
                     >
-                      Edit
+                      {t('Edit')}
                     </button>
                   </div>
                 </li>
               ))}
               {valuations.length === 0 ? (
-                <li className="muted small">No valuations recorded.</li>
+                <li className="muted small">{t('No valuations recorded.')}</li>
               ) : null}
             </ul>
 
             <form className="stack-form" onSubmit={(event) => void handleValuation(event)}>
               <label>
-                Asset
+                {t('Asset')}
                 <select
                   value={valuationForm.assetId}
                   onChange={(event) =>
@@ -1410,7 +1426,7 @@ export function DashboardPage({
                   required
                   disabled={!selectedId}
                 >
-                  <option value="">Select an asset…</option>
+                  <option value="">{t('Select an asset…')}</option>
                   {assets.map((asset) => (
                     <option key={asset.id} value={asset.id}>
                       {asset.name} ({asset.quoteCurrency})
@@ -1420,7 +1436,7 @@ export function DashboardPage({
               </label>
               <div className="field-row">
                 <label>
-                  Date
+                  {t('Date')}
                   <input
                     type="date"
                     value={valuationForm.valuationDate}
@@ -1434,7 +1450,7 @@ export function DashboardPage({
                   />
                 </label>
                 <label>
-                  Kind
+                  {t('Kind')}
                   <select
                     value={valuationForm.valuationKind}
                     onChange={(event) =>
@@ -1444,14 +1460,14 @@ export function DashboardPage({
                       }))
                     }
                   >
-                    <option value="unit">Unit price</option>
-                    <option value="total">Total value</option>
+                    <option value="unit">{t('Unit price')}</option>
+                    <option value="total">{t('Total value')}</option>
                   </select>
                 </label>
               </div>
               {valuationForm.valuationKind === 'unit' ? (
                 <label>
-                  Unit price
+                  {t('Unit price')}
                   <input
                     inputMode="decimal"
                     value={valuationForm.unitPrice}
@@ -1466,7 +1482,7 @@ export function DashboardPage({
                 </label>
               ) : (
                 <label>
-                  Total value
+                  {t('Total value')}
                   <input
                     inputMode="decimal"
                     value={valuationForm.totalValue}
@@ -1481,7 +1497,8 @@ export function DashboardPage({
                 </label>
               )}
               <label>
-                FX rate to {baseCurrency} (only when the asset is not in {baseCurrency})
+                {t('FX rate to')} {baseCurrency} {t('(only when the asset is not in')}{' '}
+                {baseCurrency})
                 <input
                   inputMode="decimal"
                   value={valuationForm.fxRateToBase}
@@ -1495,7 +1512,7 @@ export function DashboardPage({
               </label>
               {valuationRates.length > 0 ? (
                 <label>
-                  Use a saved FX rate
+                  {t('Use a saved FX rate')}
                   <select
                     value=""
                     onChange={(event) => {
@@ -1508,7 +1525,7 @@ export function DashboardPage({
                       }
                     }}
                   >
-                    <option value="">Select a saved rate.</option>
+                    <option value="">{t('Select a saved rate.')}</option>
                     {valuationRates.map((rate) => (
                       <option key={rate.id} value={rate.id}>
                         {rate.fromCurrency}/{rate.toCurrency} {rate.rate} (
@@ -1519,7 +1536,7 @@ export function DashboardPage({
                 </label>
               ) : null}
               <label>
-                Note
+                {t('Note')}
                 <input
                   value={valuationForm.note}
                   onChange={(event) =>
@@ -1532,7 +1549,7 @@ export function DashboardPage({
                 className="button secondary"
                 disabled={busy || !selectedId || !valuationForm.assetId}
               >
-                Save valuation
+                {t('Save valuation')}
               </button>
             </form>
           </section>
@@ -1553,25 +1570,27 @@ export function DashboardPage({
           <section className="card card-wide section-gap" aria-labelledby="net-worth-title">
             <div className="card-heading">
               <div>
-                <p className="eyebrow">Derived projection</p>
-                <h2 id="net-worth-title">Global net worth</h2>
+                <p className="eyebrow">{t('Derived projection')}</p>
+                <h2 id="net-worth-title">{t('Global net worth')}</h2>
               </div>
-              <span className="status-pill">As of {formatDate(netWorth.asOf)}</span>
+              <span className="status-pill">
+                {t('As of')} {formatDate(netWorth.asOf)}
+              </span>
             </div>
             <p className="muted small">
-              Listed positions, ledger cash and manually valued assets in one view. A position or
-              balance is counted once; assets without a valuation are listed but never valued at
-              zero. Conversions use the FX rate stored with each record.
+              {t(
+                'Listed positions, ledger cash and manually valued assets in one view. A position or balance is counted once; assets without a valuation are listed but never valued at zero. Conversions use the FX rate stored with each record.',
+              )}
             </p>
 
             <div className="summary-grid">
               <div>
-                <p className="muted tiny">Total net worth</p>
+                <p className="muted tiny">{t('Total net worth')}</p>
                 <p className="stat-value">
                   {displayMoney(netWorth.totalBaseValue, netWorth.baseCurrency)}
                 </p>
                 <p className="muted tiny">
-                  {netWorth.pricedCount} valued · {netWorth.unpricedCount} unpriced
+                  {netWorth.pricedCount} {t('valued ·')} {netWorth.unpricedCount} {t('unpriced')}
                 </p>
               </div>
               {netWorth.byCategory.map((group) => (
@@ -1581,7 +1600,7 @@ export function DashboardPage({
                     {displayMoney(group.baseValue, netWorth.baseCurrency)}
                   </p>
                   <p className="muted tiny">
-                    {group.pricedCount} valued · {group.unpricedCount} unpriced
+                    {group.pricedCount} {t('valued ·')} {group.unpricedCount} {t('unpriced')}
                   </p>
                 </div>
               ))}
@@ -1590,60 +1609,66 @@ export function DashboardPage({
             {netWorth.warnings.length > 0 ? (
               <ul className="warning-list">
                 {netWorth.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
+                  <li key={warning}>{t(warning)}</li>
                 ))}
               </ul>
             ) : null}
 
             <div className="summary-grid section-gap">
               <div>
-                <h3>By asset type</h3>
+                <h3>{t('By asset type')}</h3>
                 <ul className="compact-list">
                   {netWorth.byAssetType.map((group) => (
                     <li key={group.key} className="static-row">
                       <span>{group.label}</span>
                       <span className="muted tiny">
                         {displayMoney(group.baseValue, netWorth.baseCurrency)}
-                        {group.unpricedCount > 0 ? ` · ${group.unpricedCount} unpriced` : ''}
+                        {group.unpricedCount > 0
+                          ? ` ${t('· {count} unpriced', { count: group.unpricedCount })}`
+                          : ''}
                       </span>
                     </li>
                   ))}
                   {netWorth.byAssetType.length === 0 ? (
-                    <li className="muted small">Nothing recorded yet.</li>
+                    <li className="muted small">{t('Nothing recorded yet.')}</li>
                   ) : null}
                 </ul>
               </div>
               <div>
-                <h3>By account / institution</h3>
+                <h3>{t('By account / institution')}</h3>
                 <ul className="compact-list">
                   {netWorth.byAccount.map((group) => (
                     <li key={group.key} className="static-row">
                       <span>{group.label}</span>
                       <span className="muted tiny">
                         {displayMoney(group.baseValue, netWorth.baseCurrency)}
-                        {group.unpricedCount > 0 ? ` · ${group.unpricedCount} unpriced` : ''}
+                        {group.unpricedCount > 0
+                          ? ` ${t('· {count} unpriced', { count: group.unpricedCount })}`
+                          : ''}
                       </span>
                     </li>
                   ))}
                   {netWorth.byAccount.length === 0 ? (
-                    <li className="muted small">Nothing recorded yet.</li>
+                    <li className="muted small">{t('Nothing recorded yet.')}</li>
                   ) : null}
                 </ul>
               </div>
               <div>
-                <h3>By currency</h3>
+                <h3>{t('By currency')}</h3>
                 <ul className="compact-list">
                   {netWorth.byCurrency.map((group) => (
                     <li key={group.key} className="static-row">
                       <span>{group.key}</span>
                       <span className="muted tiny">
                         {displayMoney(group.baseValue, netWorth.baseCurrency)}
-                        {group.unpricedCount > 0 ? ` · ${group.unpricedCount} unpriced` : ''}
+                        {group.unpricedCount > 0
+                          ? ` ${t('· {count} unpriced', { count: group.unpricedCount })}`
+                          : ''}
                       </span>
                     </li>
                   ))}
                   {netWorth.byCurrency.length === 0 ? (
-                    <li className="muted small">Nothing recorded yet.</li>
+                    <li className="muted small">{t('Nothing recorded yet.')}</li>
                   ) : null}
                 </ul>
               </div>
@@ -1653,35 +1678,38 @@ export function DashboardPage({
               <table>
                 <thead>
                   <tr>
-                    <th>Asset / source</th>
-                    <th>Category</th>
-                    <th>Account</th>
-                    <th className="numeric">Value</th>
-                    <th className="numeric">Value ({netWorth.baseCurrency})</th>
-                    <th>Valuation</th>
+                    <th>{t('Asset / source')}</th>
+                    <th>{t('Category')}</th>
+                    <th>{t('Account')}</th>
+                    <th className="numeric">{t('Value')}</th>
+                    <th className="numeric">
+                      {t('Value (')}
+                      {netWorth.baseCurrency})
+                    </th>
+                    <th>{t('Valuation')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {netWorth.components.map((component) => (
                     <tr key={component.id}>
                       <td>
-                        {component.assetName ?? 'Cash balance'}
+                        {component.assetName ?? t('Cash balance')}
                         {component.quantity ? (
                           <span className="muted tiny">
                             <br />
-                            {displayQuantity(component.quantity)} units
+                            {displayQuantity(component.quantity)} {t('units')}
                           </span>
                         ) : null}
                       </td>
                       <td>
                         {component.category === 'listed_investment'
-                          ? 'Listed investment'
+                          ? t('Listed investment')
                           : component.category === 'cash_and_bank'
-                            ? 'Cash & bank'
-                            : 'Manually valued'}
+                            ? t('Cash & bank')
+                            : t('Manually valued')}
                       </td>
                       <td>
-                        {component.accountName ?? 'External / consolidated'}
+                        {component.accountName ?? t('External / consolidated')}
                         {component.institution ? (
                           <span className="muted tiny">
                             <br />
@@ -1692,7 +1720,7 @@ export function DashboardPage({
                       <td className="numeric">
                         {component.priced
                           ? displayMoney(component.value, component.currency)
-                          : 'No valuation'}
+                          : t('No valuation')}
                       </td>
                       <td className="numeric">
                         {component.priced
@@ -1701,19 +1729,19 @@ export function DashboardPage({
                       </td>
                       <td>
                         {component.priced
-                          ? `${component.valuationKind ?? 'derived'}${
+                          ? `${t(component.valuationKind ?? 'derived')}${
                               component.valuationDate
                                 ? ` · ${formatDate(component.valuationDate)}`
                                 : ''
-                            }${component.stale ? ' · outdated' : ''}`
-                          : (component.note ?? 'Unpriced')}
+                            }${component.stale ? ` ${t('· outdated')}` : ''}`
+                          : (component.note ?? t('Unpriced'))}
                       </td>
                     </tr>
                   ))}
                   {netWorth.components.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="muted small">
-                        No positions, cash balances or manually valued assets recorded yet.
+                        {t('No positions, cash balances or manually valued assets recorded yet.')}
                       </td>
                     </tr>
                   ) : null}
@@ -1752,13 +1780,14 @@ export function DashboardPage({
         <section className="card card-wide section-gap" aria-labelledby="fx-title">
           <div className="card-heading">
             <div>
-              <p className="eyebrow">Manual input</p>
-              <h2 id="fx-title">FX rates</h2>
+              <p className="eyebrow">{t('Manual input')}</p>
+              <h2 id="fx-title">{t('FX rates')}</h2>
             </div>
           </div>
           <p className="muted small">
-            Reusable manual rates for future entries. Saving a new rate never rewrites the FX rate
-            already stored on a transaction or valuation.
+            {t(
+              'Reusable manual rates for future entries. Saving a new rate never rewrites the FX rate already stored on a transaction or valuation.',
+            )}
           </p>
           <ul className="compact-list scroll-list">
             {fxRates.slice(0, 8).map((rate) => (
@@ -1769,12 +1798,14 @@ export function DashboardPage({
                 <span className="muted tiny">{formatDate(rate.rateDate)}</span>
               </li>
             ))}
-            {fxRates.length === 0 ? <li className="muted small">No FX rates recorded.</li> : null}
+            {fxRates.length === 0 ? (
+              <li className="muted small">{t('No FX rates recorded.')}</li>
+            ) : null}
           </ul>
           <form className="stack-form" onSubmit={(event) => void handleFxRate(event)}>
             <div className="field-row">
               <label>
-                From
+                {t('From')}
                 <input
                   value={fxForm.fromCurrency}
                   maxLength={3}
@@ -1788,7 +1819,7 @@ export function DashboardPage({
                 />
               </label>
               <label>
-                To
+                {t('To')}
                 <input
                   value={fxForm.toCurrency}
                   maxLength={3}
@@ -1802,7 +1833,7 @@ export function DashboardPage({
                 />
               </label>
               <label>
-                Rate
+                {t('Rate')}
                 <input
                   inputMode="decimal"
                   value={fxForm.rate}
@@ -1815,7 +1846,7 @@ export function DashboardPage({
             </div>
             <div className="field-row">
               <label>
-                Date
+                {t('Date')}
                 <input
                   type="date"
                   value={fxForm.rateDate}
@@ -1826,7 +1857,7 @@ export function DashboardPage({
                 />
               </label>
               <label>
-                Note
+                {t('Note')}
                 <input
                   value={fxForm.note}
                   onChange={(event) =>
@@ -1836,7 +1867,7 @@ export function DashboardPage({
               </label>
             </div>
             <button type="submit" className="button secondary" disabled={busy || !selectedId}>
-              Save FX rate
+              {t('Save FX rate')}
             </button>
           </form>
         </section>
@@ -1844,23 +1875,27 @@ export function DashboardPage({
         <section className="card card-wide section-gap" aria-labelledby="evolution-title">
           <div className="card-heading">
             <div>
-              <p className="eyebrow">Derived projection</p>
-              <h2 id="evolution-title">Valuation evolution</h2>
+              <p className="eyebrow">{t('Derived projection')}</p>
+              <h2 id="evolution-title">{t('Valuation evolution')}</h2>
             </div>
           </div>
           <p className="muted small">
-            Computed at valuation dates from the append-only ledger. Unpriced positions are counted
-            but never assigned an invented market value.
+            {t(
+              'Computed at valuation dates from the append-only ledger. Unpriced positions are counted but never assigned an invented market value.',
+            )}
           </p>
           <div className="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th className="numeric">Positions</th>
-                  <th className="numeric">Cash</th>
-                  <th className="numeric">Total ({baseCurrency})</th>
-                  <th className="numeric">Priced / unpriced</th>
+                  <th>{t('Date')}</th>
+                  <th className="numeric">{t('Positions')}</th>
+                  <th className="numeric">{t('Cash')}</th>
+                  <th className="numeric">
+                    {t('Total (')}
+                    {baseCurrency})
+                  </th>
+                  <th className="numeric">{t('Priced / unpriced')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1880,7 +1915,7 @@ export function DashboardPage({
                 {evolution.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="muted small">
-                      No valuation dates yet.
+                      {t('No valuation dates yet.')}
                     </td>
                   </tr>
                 ) : null}
@@ -1892,17 +1927,18 @@ export function DashboardPage({
         <section className="card card-wide section-gap" aria-labelledby="exposure-title">
           <div className="card-heading">
             <div>
-              <p className="eyebrow">Derived projection</p>
-              <h2 id="exposure-title">Exposure breakdown</h2>
+              <p className="eyebrow">{t('Derived projection')}</p>
+              <h2 id="exposure-title">{t('Exposure breakdown')}</h2>
             </div>
           </div>
           <p className="muted small">
-            Counts of held positions by asset class, currency and account. No monetary total is
-            mixed across currencies.
+            {t(
+              'Counts of held positions by asset class, currency and account. No monetary total is mixed across currencies.',
+            )}
           </p>
           <div className="summary-grid">
             <div>
-              <p className="muted tiny">By asset class</p>
+              <p className="muted tiny">{t('By asset class')}</p>
               <ul className="compact-list">
                 {exposure.byClass.map(([label, count]) => (
                   <li key={label} className="static-row">
@@ -1911,12 +1947,12 @@ export function DashboardPage({
                   </li>
                 ))}
                 {exposure.byClass.length === 0 ? (
-                  <li className="muted small">No positions.</li>
+                  <li className="muted small">{t('No positions.')}</li>
                 ) : null}
               </ul>
             </div>
             <div>
-              <p className="muted tiny">By currency</p>
+              <p className="muted tiny">{t('By currency')}</p>
               <ul className="compact-list">
                 {exposure.byCurrency.map(([label, count]) => (
                   <li key={label} className="static-row">
@@ -1925,12 +1961,12 @@ export function DashboardPage({
                   </li>
                 ))}
                 {exposure.byCurrency.length === 0 ? (
-                  <li className="muted small">No positions.</li>
+                  <li className="muted small">{t('No positions.')}</li>
                 ) : null}
               </ul>
             </div>
             <div>
-              <p className="muted tiny">By account</p>
+              <p className="muted tiny">{t('By account')}</p>
               <ul className="compact-list">
                 {exposure.byAccount.map(([label, count]) => (
                   <li key={label} className="static-row">
@@ -1939,7 +1975,7 @@ export function DashboardPage({
                   </li>
                 ))}
                 {exposure.byAccount.length === 0 ? (
-                  <li className="muted small">No positions.</li>
+                  <li className="muted small">{t('No positions.')}</li>
                 ) : null}
               </ul>
             </div>
@@ -1950,40 +1986,41 @@ export function DashboardPage({
           <section className="card card-wide section-gap" aria-labelledby="dividend-title">
             <div className="card-heading">
               <div>
-                <p className="eyebrow">Derived from the ledger</p>
-                <h2 id="dividend-title">Dividend income</h2>
+                <p className="eyebrow">{t('Derived from the ledger')}</p>
+                <h2 id="dividend-title">{t('Dividend income')}</h2>
               </div>
-              <span className="status-pill">Cash basis</span>
+              <span className="status-pill">{t('Cash basis')}</span>
             </div>
             <p className="muted small">
-              Dividends are recognised when received. Gross and withholding come from the recorded
-              components; net follows the actual cash effect, including append-only corrections.
-              There are no forecasts, accruals or invented exchange rates.
+              {t(
+                'Dividends are recognised when received. Gross and withholding come from the recorded components; net follows the actual cash effect, including append-only corrections. There are no forecasts, accruals or invented exchange rates.',
+              )}
             </p>
 
             <div className="summary-grid">
               <div>
-                <p className="muted tiny">Gross dividends</p>
+                <p className="muted tiny">{t('Gross dividends')}</p>
                 <p className="stat-value">
                   {displayMoney(dividends.totals.grossAmount, dividends.baseCurrency)}
                 </p>
                 <p className="muted tiny">
-                  {dividends.totals.count} dividend{dividends.totals.count === 1 ? '' : 's'}
+                  {dividends.totals.count} {t('dividend')}
+                  {dividends.totals.count === 1 ? '' : t('s')}
                 </p>
               </div>
               <div>
-                <p className="muted tiny">Withholding, taxes &amp; fees</p>
+                <p className="muted tiny">{t('Withholding, taxes & fees')}</p>
                 <p className="stat-value">
                   {displayMoney(dividends.totals.deductions, dividends.baseCurrency)}
                 </p>
                 <p className="muted tiny">
-                  Withholding{' '}
-                  {displayMoney(dividends.totals.withholdingTax, dividends.baseCurrency)} · taxes{' '}
-                  {displayMoney(dividends.totals.taxes, dividends.baseCurrency)}
+                  {t('Withholding')}{' '}
+                  {displayMoney(dividends.totals.withholdingTax, dividends.baseCurrency)}{' '}
+                  {t('· taxes')} {displayMoney(dividends.totals.taxes, dividends.baseCurrency)}
                 </p>
               </div>
               <div>
-                <p className="muted tiny">Net dividends received</p>
+                <p className="muted tiny">{t('Net dividends received')}</p>
                 <p className="stat-value">
                   {displayMoney(dividends.totals.netAmount, dividends.baseCurrency)}
                 </p>
@@ -1993,57 +2030,57 @@ export function DashboardPage({
                         dividends.totals.correctionAmount,
                         dividends.baseCurrency,
                       )} net delta`
-                    : 'No corrections recorded'}
+                    : t('No corrections recorded')}
                 </p>
               </div>
             </div>
 
             <div className="summary-grid">
               <div>
-                <p className="muted tiny">By year</p>
+                <p className="muted tiny">{t('By year')}</p>
                 <ul className="compact-list">
                   {dividends.byYear.map((group) => (
                     <li key={group.key} className="static-row">
                       <span>{group.label}</span>
                       <span className="muted tiny">
-                        net {displayMoney(group.totals.netAmount, dividends.baseCurrency)}
+                        {t('net')} {displayMoney(group.totals.netAmount, dividends.baseCurrency)}
                       </span>
                     </li>
                   ))}
                   {dividends.byYear.length === 0 ? (
-                    <li className="muted small">No dividends recorded.</li>
+                    <li className="muted small">{t('No dividends recorded.')}</li>
                   ) : null}
                 </ul>
               </div>
               <div>
-                <p className="muted tiny">By asset</p>
+                <p className="muted tiny">{t('By asset')}</p>
                 <ul className="compact-list">
                   {dividends.byAsset.map((group) => (
                     <li key={group.key} className="static-row">
                       <span>{group.label}</span>
                       <span className="muted tiny">
-                        net {displayMoney(group.totals.netAmount, dividends.baseCurrency)}
+                        {t('net')} {displayMoney(group.totals.netAmount, dividends.baseCurrency)}
                       </span>
                     </li>
                   ))}
                   {dividends.byAsset.length === 0 ? (
-                    <li className="muted small">No dividends recorded.</li>
+                    <li className="muted small">{t('No dividends recorded.')}</li>
                   ) : null}
                 </ul>
               </div>
               <div>
-                <p className="muted tiny">By account</p>
+                <p className="muted tiny">{t('By account')}</p>
                 <ul className="compact-list">
                   {dividends.byAccount.map((group) => (
                     <li key={group.key} className="static-row">
                       <span>{group.label}</span>
                       <span className="muted tiny">
-                        net {displayMoney(group.totals.netAmount, dividends.baseCurrency)}
+                        {t('net')} {displayMoney(group.totals.netAmount, dividends.baseCurrency)}
                       </span>
                     </li>
                   ))}
                   {dividends.byAccount.length === 0 ? (
-                    <li className="muted small">No dividends recorded.</li>
+                    <li className="muted small">{t('No dividends recorded.')}</li>
                   ) : null}
                 </ul>
               </div>
@@ -2053,14 +2090,17 @@ export function DashboardPage({
               <table>
                 <thead>
                   <tr>
-                    <th>Payment date</th>
-                    <th>Asset</th>
-                    <th>Account</th>
-                    <th className="numeric">Gross</th>
-                    <th className="numeric">Withholding</th>
-                    <th className="numeric">Taxes</th>
-                    <th className="numeric">Net</th>
-                    <th className="numeric">Net ({dividends.baseCurrency})</th>
+                    <th>{t('Payment date')}</th>
+                    <th>{t('Asset')}</th>
+                    <th>{t('Account')}</th>
+                    <th className="numeric">{t('Gross')}</th>
+                    <th className="numeric">{t('Withholding')}</th>
+                    <th className="numeric">{t('Taxes')}</th>
+                    <th className="numeric">{t('Net')}</th>
+                    <th className="numeric">
+                      {t('Net (')}
+                      {dividends.baseCurrency})
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2071,7 +2111,7 @@ export function DashboardPage({
                         {entry.settlementDate ? (
                           <span className="muted tiny">
                             {' '}
-                            · settles {formatDate(entry.settlementDate)}
+                            {t('· settles')} {formatDate(entry.settlementDate)}
                           </span>
                         ) : null}
                       </td>
@@ -2091,7 +2131,7 @@ export function DashboardPage({
                         {entry.correctionCount > 0 ? (
                           <span className="muted tiny">
                             <br />
-                            corrected {displayMoney(entry.correctionAmount, entry.currency)}
+                            {t('corrected')} {displayMoney(entry.correctionAmount, entry.currency)}
                           </span>
                         ) : null}
                       </td>
@@ -2103,8 +2143,9 @@ export function DashboardPage({
                   {dividends.entries.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="muted small">
-                        No dividends recorded. Append a DIVIDEND transaction to start tracking
-                        dividend income.
+                        {t(
+                          'No dividends recorded. Append a DIVIDEND transaction to start tracking dividend income.',
+                        )}
                       </td>
                     </tr>
                   ) : null}
@@ -2117,14 +2158,15 @@ export function DashboardPage({
         <section className="card card-wide section-gap" aria-labelledby="transaction-title">
           <div className="card-heading">
             <div>
-              <p className="eyebrow">Append-only ledger</p>
-              <h2 id="transaction-title">Record a transaction</h2>
+              <p className="eyebrow">{t('Append-only ledger')}</p>
+              <h2 id="transaction-title">{t('Record a transaction')}</h2>
             </div>
-            {archived ? <span className="status-pill">Portfolio archived</span> : null}
+            {archived ? <span className="status-pill">{t('Portfolio archived')}</span> : null}
           </div>
           <p className="muted small">
-            Buys and sells use the asset quote currency. A non-base currency requires a manual FX
-            rate; the rate is preserved with the transaction. History is never edited in place.
+            {t(
+              'Buys and sells use the asset quote currency. A non-base currency requires a manual FX rate; the rate is preserved with the transaction. History is never edited in place.',
+            )}
           </p>
 
           <form
@@ -2132,7 +2174,7 @@ export function DashboardPage({
             onSubmit={(event) => void handleCreateTransaction(event)}
           >
             <label>
-              Type
+              {t('Type')}
               <select
                 value={txForm.type}
                 onChange={(event) =>
@@ -2150,7 +2192,7 @@ export function DashboardPage({
               </select>
             </label>
             <label>
-              {txForm.type === 'DIVIDEND' ? 'Payment date (cash basis)' : 'Trade date'}
+              {txForm.type === 'DIVIDEND' ? t('Payment date (cash basis)') : t('Trade date')}
               <input
                 type="date"
                 value={txForm.tradeDate}
@@ -2161,7 +2203,7 @@ export function DashboardPage({
               />
             </label>
             <label>
-              Settlement date (optional)
+              {t('Settlement date (optional)')}
               <input
                 type="date"
                 value={txForm.settlementDate}
@@ -2171,7 +2213,7 @@ export function DashboardPage({
               />
             </label>
             <label>
-              Account
+              {t('Account')}
               <select
                 value={txForm.accountId || activeAccounts[0]?.id || ''}
                 onChange={(event) =>
@@ -2181,7 +2223,7 @@ export function DashboardPage({
                 disabled={activeAccounts.length === 0}
               >
                 {activeAccounts.length === 0 ? (
-                  <option value="">Add or restore an account first</option>
+                  <option value="">{t('Add or restore an account first')}</option>
                 ) : null}
                 {activeAccounts.map((account) => (
                   <option key={account.id} value={account.id}>
@@ -2193,13 +2235,13 @@ export function DashboardPage({
 
             {needsAsset ? (
               <label>
-                Asset
+                {t('Asset')}
                 <select
                   value={txForm.assetId}
                   onChange={(event) => handleAssetSelection(event.target.value)}
                   required
                 >
-                  <option value="">Select an asset…</option>
+                  <option value="">{t('Select an asset…')}</option>
                   {assets.map((asset) => (
                     <option key={asset.id} value={asset.id}>
                       {asset.name} ({asset.quoteCurrency})
@@ -2212,7 +2254,7 @@ export function DashboardPage({
             {needsQuantity ? (
               <>
                 <label>
-                  Quantity
+                  {t('Quantity')}
                   <input
                     inputMode="decimal"
                     value={txForm.quantity}
@@ -2223,7 +2265,7 @@ export function DashboardPage({
                   />
                 </label>
                 <label>
-                  Unit price
+                  {t('Unit price')}
                   <input
                     inputMode="decimal"
                     value={txForm.unitPrice}
@@ -2239,10 +2281,10 @@ export function DashboardPage({
             {needsGross ? (
               <label>
                 {txForm.type === 'DIVIDEND'
-                  ? 'Gross dividend'
+                  ? t('Gross dividend')
                   : txForm.type === 'FX_CONVERSION'
-                    ? 'Source amount'
-                    : 'Gross amount'}
+                    ? t('Source amount')
+                    : t('Gross amount')}
                 <input
                   inputMode="decimal"
                   value={txForm.grossAmount}
@@ -2255,7 +2297,7 @@ export function DashboardPage({
             ) : null}
 
             <label>
-              Currency
+              {t('Currency')}
               <input
                 value={txForm.currency}
                 maxLength={3}
@@ -2270,20 +2312,22 @@ export function DashboardPage({
             </label>
 
             <label>
-              FX rate to {baseCurrency}
+              {t('FX rate to')} {baseCurrency}
               <input
                 inputMode="decimal"
                 value={txForm.fxRateToBase}
                 onChange={(event) =>
                   setTxForm((current) => ({ ...current, fxRateToBase: event.target.value }))
                 }
-                placeholder={txForm.currency === baseCurrency ? '1 (not required)' : 'Required'}
+                placeholder={
+                  txForm.currency === baseCurrency ? t('1 (not required)') : t('Required')
+                }
               />
             </label>
 
             {transactionRates.length > 0 ? (
               <label>
-                Use a saved FX rate
+                {t('Use a saved FX rate')}
                 <select
                   value=""
                   onChange={(event) => {
@@ -2293,7 +2337,7 @@ export function DashboardPage({
                     }
                   }}
                 >
-                  <option value="">Select a saved rate.</option>
+                  <option value="">{t('Select a saved rate.')}</option>
                   {transactionRates.map((rate) => (
                     <option key={rate.id} value={rate.id}>
                       {rate.fromCurrency}/{rate.toCurrency} {rate.rate} ({formatDate(rate.rateDate)}
@@ -2307,7 +2351,7 @@ export function DashboardPage({
             {txForm.type === 'DIVIDEND' ? (
               <>
                 <label>
-                  Withholding tax
+                  {t('Withholding tax')}
                   <input
                     inputMode="decimal"
                     value={txForm.withholdingTax}
@@ -2320,7 +2364,7 @@ export function DashboardPage({
                   />
                 </label>
                 <label>
-                  Other taxes
+                  {t('Other taxes')}
                   <input
                     inputMode="decimal"
                     value={txForm.taxes}
@@ -2335,7 +2379,7 @@ export function DashboardPage({
             {txForm.type === 'BUY' || txForm.type === 'SELL' ? (
               <>
                 <label>
-                  Commission
+                  {t('Commission')}
                   <input
                     inputMode="decimal"
                     value={txForm.commission}
@@ -2345,7 +2389,7 @@ export function DashboardPage({
                   />
                 </label>
                 <label>
-                  Taxes
+                  {t('Taxes')}
                   <input
                     inputMode="decimal"
                     value={txForm.taxes}
@@ -2360,7 +2404,7 @@ export function DashboardPage({
             {txForm.type === 'FX_CONVERSION' ? (
               <>
                 <label>
-                  Target currency
+                  {t('Target currency')}
                   <input
                     value={txForm.fxTargetCurrency}
                     maxLength={3}
@@ -2374,7 +2418,7 @@ export function DashboardPage({
                   />
                 </label>
                 <label>
-                  FX conversion rate
+                  {t('FX conversion rate')}
                   <input
                     inputMode="decimal"
                     value={txForm.fxRate}
@@ -2388,13 +2432,13 @@ export function DashboardPage({
             ) : null}
 
             <label className="span-2">
-              Note
+              {t('Note')}
               <input
                 value={txForm.note}
                 onChange={(event) =>
                   setTxForm((current) => ({ ...current, note: event.target.value }))
                 }
-                placeholder="Optional reference or explanation"
+                placeholder={t('Optional reference or explanation')}
               />
             </label>
 
@@ -2403,7 +2447,7 @@ export function DashboardPage({
               className="button primary"
               disabled={busy || !selectedId || archived || accounts.length === 0}
             >
-              Append transaction
+              {t('Append transaction')}
             </button>
           </form>
         </section>
@@ -2427,44 +2471,44 @@ export function DashboardPage({
         <section className="card card-wide section-gap" aria-labelledby="positions-title">
           <div className="card-heading">
             <div>
-              <p className="eyebrow">Derived from the ledger</p>
-              <h2 id="positions-title">Positions</h2>
+              <p className="eyebrow">{t('Derived from the ledger')}</p>
+              <h2 id="positions-title">{t('Positions')}</h2>
             </div>
-            <div className="segmented" role="group" aria-label="Position scope">
+            <div className="segmented" role="group" aria-label={t('Position scope')}>
               <button
                 type="button"
                 className={positionScope === 'portfolio' ? 'active' : ''}
                 onClick={() => setPositionScope('portfolio')}
               >
-                Consolidated
+                {t('Consolidated')}
               </button>
               <button
                 type="button"
                 className={positionScope === 'account' ? 'active' : ''}
                 onClick={() => setPositionScope('account')}
               >
-                By account
+                {t('By account')}
               </button>
             </div>
           </div>
 
           {heldPositions.length === 0 ? (
             <p className="muted small">
-              No open positions. Add an account, an asset and a buy transaction.
+              {t('No open positions. Add an account, an asset and a buy transaction.')}
             </p>
           ) : (
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>Asset</th>
-                    {positionScope === 'account' ? <th>Account</th> : null}
-                    <th className="numeric">Quantity</th>
-                    <th className="numeric">Avg unit cost</th>
-                    <th className="numeric">Remaining FIFO cost</th>
-                    <th className="numeric">Realized</th>
-                    <th className="numeric">Unrealized</th>
-                    <th>Valuation</th>
+                    <th>{t('Asset')}</th>
+                    {positionScope === 'account' ? <th>{t('Account')}</th> : null}
+                    <th className="numeric">{t('Quantity')}</th>
+                    <th className="numeric">{t('Avg unit cost')}</th>
+                    <th className="numeric">{t('Remaining FIFO cost')}</th>
+                    <th className="numeric">{t('Realized')}</th>
+                    <th className="numeric">{t('Unrealized')}</th>
+                    <th>{t('Valuation')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2491,7 +2535,7 @@ export function DashboardPage({
                       </td>
                       <td className="numeric" title={position.unrealizedResult ?? undefined}>
                         {position.unrealizedResult === null
-                          ? 'No valuation'
+                          ? t('No valuation')
                           : displayMoney(position.unrealizedResult, position.currency)}
                       </td>
                       <td>
@@ -2503,11 +2547,11 @@ export function DashboardPage({
                             )}
                             <br />
                             <span className="muted">
-                              manual · {formatDate(position.valuation.asOf)}
+                              {t('manual ·')} {formatDate(position.valuation.asOf)}
                             </span>
                           </span>
                         ) : (
-                          <span className="muted tiny">None</span>
+                          <span className="muted tiny">{t('None')}</span>
                         )}
                       </td>
                     </tr>
@@ -2520,7 +2564,7 @@ export function DashboardPage({
           {ledger && ledger.warnings.length > 0 ? (
             <ul className="warning-list">
               {ledger.warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
+                <li key={warning}>{t(warning)}</li>
               ))}
             </ul>
           ) : null}
@@ -2528,16 +2572,16 @@ export function DashboardPage({
 
         <div className="grid section-gap">
           <section className="card" aria-labelledby="cash-title">
-            <p className="eyebrow">Derived balances</p>
-            <h2 id="cash-title">Cash by account and currency</h2>
+            <p className="eyebrow">{t('Derived balances')}</p>
+            <h2 id="cash-title">{t('Cash by account and currency')}</h2>
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>Account</th>
-                    <th>Currency</th>
-                    <th className="numeric">Balance</th>
-                    <th className="numeric">Base cost basis</th>
+                    <th>{t('Account')}</th>
+                    <th>{t('Currency')}</th>
+                    <th className="numeric">{t('Balance')}</th>
+                    <th className="numeric">{t('Base cost basis')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2559,7 +2603,7 @@ export function DashboardPage({
                   {(ledger?.cash ?? []).length === 0 ? (
                     <tr>
                       <td colSpan={4} className="muted">
-                        No cash movements yet.
+                        {t('No cash movements yet.')}
                       </td>
                     </tr>
                   ) : null}
@@ -2569,15 +2613,15 @@ export function DashboardPage({
           </section>
 
           <section className="card" aria-labelledby="lots-title">
-            <p className="eyebrow">FIFO detail</p>
-            <h2 id="lots-title">Open lots</h2>
+            <p className="eyebrow">{t('FIFO detail')}</p>
+            <h2 id="lots-title">{t('Open lots')}</h2>
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>Acquired</th>
-                    <th className="numeric">Remaining</th>
-                    <th className="numeric">Unit cost</th>
+                    <th>{t('Acquired')}</th>
+                    <th className="numeric">{t('Remaining')}</th>
+                    <th className="numeric">{t('Unit cost')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2596,7 +2640,7 @@ export function DashboardPage({
                   0 ? (
                     <tr>
                       <td colSpan={3} className="muted">
-                        No open lots.
+                        {t('No open lots.')}
                       </td>
                     </tr>
                   ) : null}
@@ -2609,17 +2653,17 @@ export function DashboardPage({
         <section className="card card-wide section-gap" aria-labelledby="history-title">
           <div className="card-heading">
             <div>
-              <p className="eyebrow">Immutable history</p>
-              <h2 id="history-title">Transactions</h2>
+              <p className="eyebrow">{t('Immutable history')}</p>
+              <h2 id="history-title">{t('Transactions')}</h2>
             </div>
             <span className="status-pill">
-              {historyLoading ? 'loading…' : `${transactions.length} rows`}
+              {historyLoading ? t('loading…') : t('{count} rows', { count: transactions.length })}
             </span>
           </div>
 
           <form className="history-filters" onSubmit={(event) => event.preventDefault()}>
             <label>
-              Asset
+              {t('Asset')}
               <select
                 value={historyFilters.assetId}
                 onChange={(event) => {
@@ -2627,7 +2671,7 @@ export function DashboardPage({
                   setHistoryFilters((current) => ({ ...current, assetId: event.target.value }));
                 }}
               >
-                <option value="">All assets</option>
+                <option value="">{t('All assets')}</option>
                 {assets.map((asset) => (
                   <option key={asset.id} value={asset.id}>
                     {asset.name}
@@ -2636,7 +2680,7 @@ export function DashboardPage({
               </select>
             </label>
             <label>
-              Account
+              {t('Account')}
               <select
                 value={historyFilters.accountId}
                 onChange={(event) => {
@@ -2644,17 +2688,17 @@ export function DashboardPage({
                   setHistoryFilters((current) => ({ ...current, accountId: event.target.value }));
                 }}
               >
-                <option value="">All accounts</option>
+                <option value="">{t('All accounts')}</option>
                 {accounts.map((account) => (
                   <option key={account.id} value={account.id}>
                     {account.name}
-                    {account.isArchived ? ' (archived)' : ''}
+                    {account.isArchived ? t('(archived)') : ''}
                   </option>
                 ))}
               </select>
             </label>
             <label>
-              Type
+              {t('Type')}
               <select
                 value={historyFilters.type}
                 onChange={(event) => {
@@ -2662,7 +2706,7 @@ export function DashboardPage({
                   setHistoryFilters((current) => ({ ...current, type: event.target.value }));
                 }}
               >
-                <option value="">All types</option>
+                <option value="">{t('All types')}</option>
                 {LEDGER_TRANSACTION_TYPES.map((type) => (
                   <option key={type} value={type}>
                     {type}
@@ -2671,7 +2715,7 @@ export function DashboardPage({
               </select>
             </label>
             <label>
-              From
+              {t('From')}
               <input
                 type="date"
                 value={historyFilters.from}
@@ -2682,7 +2726,7 @@ export function DashboardPage({
               />
             </label>
             <label>
-              To
+              {t('To')}
               <input
                 type="date"
                 value={historyFilters.to}
@@ -2700,7 +2744,7 @@ export function DashboardPage({
                 setHistoryFilters(EMPTY_HISTORY_FILTERS);
               }}
             >
-              Reset filters
+              {t('Reset filters')}
             </button>
           </form>
 
@@ -2708,15 +2752,15 @@ export function DashboardPage({
             <table>
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Type</th>
-                  <th>Asset</th>
-                  <th className="numeric">Quantity</th>
-                  <th className="numeric">Unit price</th>
-                  <th className="numeric">Gross</th>
-                  <th className="numeric">Fees / tax</th>
-                  <th className="numeric">Cash effect</th>
-                  <th>Note</th>
+                  <th>{t('Date')}</th>
+                  <th>{t('Type')}</th>
+                  <th>{t('Asset')}</th>
+                  <th className="numeric">{t('Quantity')}</th>
+                  <th className="numeric">{t('Unit price')}</th>
+                  <th className="numeric">{t('Gross')}</th>
+                  <th className="numeric">{t('Fees / tax')}</th>
+                  <th className="numeric">{t('Cash effect')}</th>
+                  <th>{t('Note')}</th>
                   <th />
                 </tr>
               </thead>
@@ -2743,7 +2787,7 @@ export function DashboardPage({
                 {transactions.length === 0 ? (
                   <tr>
                     <td colSpan={10} className="muted">
-                      No transactions recorded yet.
+                      {t('No transactions recorded yet.')}
                     </td>
                   </tr>
                 ) : null}
@@ -2760,13 +2804,16 @@ export function DashboardPage({
               }
               disabled={historyOffset === 0 || historyLoading}
             >
-              Previous
+              {t('Previous')}
             </button>
             <span className="muted small">
               {transactions.length === 0
-                ? 'No rows'
-                : `Rows ${historyOffset + 1}–${historyOffset + transactions.length}`}
-              {historyHasNext ? ' · more available' : ''}
+                ? t('No rows')
+                : t('Rows {from}–{to}', {
+                    from: historyOffset + 1,
+                    to: historyOffset + transactions.length,
+                  })}
+              {historyHasNext ? t('· more available') : ''}
             </span>
             <button
               type="button"
@@ -2774,7 +2821,7 @@ export function DashboardPage({
               onClick={() => setHistoryOffset((current) => current + HISTORY_PAGE_SIZE)}
               disabled={!historyHasNext || historyLoading}
             >
-              Next
+              {t('Next')}
             </button>
           </div>
         </section>
@@ -2782,8 +2829,8 @@ export function DashboardPage({
         <section className="card card-wide section-gap" aria-labelledby="backup-title">
           <div className="card-heading">
             <div>
-              <p className="eyebrow">Recovery</p>
-              <h2 id="backup-title">Backup codes</h2>
+              <p className="eyebrow">{t('Recovery')}</p>
+              <h2 id="backup-title">{t('Backup codes')}</h2>
             </div>
             {backupCodes.status !== 'ready' ? (
               <button
@@ -2792,15 +2839,15 @@ export function DashboardPage({
                 onClick={() => void generateBackupCodes()}
                 disabled={backupCodes.status === 'loading'}
               >
-                {backupCodes.status === 'loading' ? 'Generating…' : 'Generate backup codes'}
+                {backupCodes.status === 'loading' ? t('Generating…') : t('Generate backup codes')}
               </button>
             ) : null}
           </div>
 
           <p className="muted small">
-            Codes are stored only as SHA-256 hashes and can be issued once. If you lose your
-            authenticator, a backup code is the only way back in without rotating the TOTP secret.
-            Save them offline before closing this page.
+            {t(
+              'Codes are stored only as SHA-256 hashes and can be issued once. If you lose your authenticator, a backup code is the only way back in without rotating the TOTP secret. Save them offline before closing this page.',
+            )}
           </p>
 
           {backupCodes.status === 'error' ? (
@@ -2811,7 +2858,9 @@ export function DashboardPage({
 
           {backupCodes.status === 'ready' ? (
             <div className="backup-panel">
-              <p className="warning-text">Save these codes now. They will not be shown again.</p>
+              <p className="warning-text">
+                {t('Save these codes now. They will not be shown again.')}
+              </p>
               <ol className="backup-code-list">
                 {backupCodes.data.codes.map((code) => (
                   <li key={code}>
@@ -2820,7 +2869,8 @@ export function DashboardPage({
                 ))}
               </ol>
               <p className="muted tiny">
-                Generated {formatDateTime(backupCodes.data.generatedAt)}. Each code works once.
+                {t('Generated')} {formatDateTime(backupCodes.data.generatedAt)}
+                {t('. Each code works once.')}
               </p>
             </div>
           ) : null}
@@ -2828,7 +2878,9 @@ export function DashboardPage({
       </main>
 
       <footer className="footer">
-        <span>Append-only ledger · CSV import · optional market data · manual valuations</span>
+        <span>
+          {t('Append-only ledger · CSV import · optional market data · manual valuations')}
+        </span>
       </footer>
     </div>
   );
@@ -2876,6 +2928,7 @@ function HistoryRow({
   onCorrect,
   onCancel,
 }: HistoryRowProps) {
+  const { t } = useI18n();
   const [quantity, setQuantity] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
   const [grossAmount, setGrossAmount] = useState('');
@@ -2910,10 +2963,16 @@ function HistoryRow({
         <td>
           <span className="type-badge">{transaction.type}</span>
           {transaction.correctionOf ? (
-            <span className="muted tiny"> corrects {transaction.correctionOf.slice(-6)}</span>
+            <span className="muted tiny">
+              {' '}
+              {t('corrects')} {transaction.correctionOf.slice(-6)}
+            </span>
           ) : null}
           {transaction.correctedBy ? (
-            <span className="muted tiny"> · corrected by {transaction.correctedBy.slice(-6)}</span>
+            <span className="muted tiny">
+              {' '}
+              {t('· corrected by')} {transaction.correctedBy.slice(-6)}
+            </span>
           ) : null}
         </td>
         <td>{assetName ?? '—'}</td>
@@ -2929,14 +2988,14 @@ function HistoryRow({
         <td className="numeric tiny">
           {transaction.commission !== '0' ? (
             <span title={transaction.commission}>
-              fee {displayMoney(transaction.commission, transaction.currency)}
+              {t('fee')} {displayMoney(transaction.commission, transaction.currency)}
             </span>
           ) : null}
           {transaction.taxes !== '0' ? (
             <>
               <br />
               <span title={transaction.taxes}>
-                tax {displayMoney(transaction.taxes, transaction.currency)}
+                {t('tax')} {displayMoney(transaction.taxes, transaction.currency)}
               </span>
             </>
           ) : null}
@@ -2944,7 +3003,7 @@ function HistoryRow({
             <>
               <br />
               <span title={transaction.withholdingTax}>
-                wh {displayMoney(transaction.withholdingTax, transaction.currency)}
+                {t('wh')} {displayMoney(transaction.withholdingTax, transaction.currency)}
               </span>
             </>
           ) : null}
@@ -2961,7 +3020,7 @@ function HistoryRow({
         <td>
           {transaction.type !== 'ADJUSTMENT' ? (
             <button type="button" className="button ghost tiny-button" onClick={onToggleCorrection}>
-              {correctionOpen ? 'Close' : 'Correct'}
+              {correctionOpen ? t('Close') : t('Correct')}
             </button>
           ) : null}
         </td>
@@ -2971,33 +3030,41 @@ function HistoryRow({
           <td colSpan={10}>
             <form className="correction-form" onSubmit={submit}>
               <p className="tiny muted">
-                Corrections are append-only ADJUSTMENT deltas referencing {transaction.id}. They are
-                technical corrections, not new trades.{' '}
+                {t('Corrections are append-only ADJUSTMENT deltas referencing')} {transaction.id}
+                {t('. They are technical corrections, not new trades.')}{' '}
                 {transaction.type === 'BUY'
-                  ? 'A buy correction accepts only a negative quantity delta: it reduces the corrected acquisition without recognizing a realized result.'
+                  ? t(
+                      'A buy correction accepts only a negative quantity delta: it reduces the corrected acquisition without recognizing a realized result.',
+                    )
                   : transaction.type === 'SELL'
-                    ? 'A sale reversal accepts only a positive quantity delta: it restores the original FIFO lots and is rejected when later disposals already changed FIFO history.'
-                    : 'This transaction type supports cash-only corrections; quantity deltas are not allowed.'}{' '}
+                    ? t(
+                        'A sale reversal accepts only a positive quantity delta: it restores the original FIFO lots and is rejected when later disposals already changed FIFO history.',
+                      )
+                    : t(
+                        'This transaction type supports cash-only corrections; quantity deltas are not allowed.',
+                      )}{' '}
                 {quantityCorrectionSupported
-                  ? 'A quantity correction derives the cash effect automatically from the corrected amount; enter one only for a cash-only correction.'
-                  : 'Enter the signed cash movement for this correction.'}
+                  ? t(
+                      'A quantity correction derives the cash effect automatically from the corrected amount; enter one only for a cash-only correction.',
+                    )
+                  : t('Enter the signed cash movement for this correction.')}
               </p>
               {quantityCorrectionSupported ? (
                 <>
                   <label>
-                    Quantity delta
+                    {t('Quantity delta')}
                     <input
                       inputMode="decimal"
                       value={quantity}
                       placeholder={
-                        transaction.type === 'BUY' ? 'Negative, e.g. -2' : 'Positive, e.g. 2'
+                        transaction.type === 'BUY' ? t('Negative, e.g. -2') : t('Positive, e.g. 2')
                       }
                       onChange={(event) => setQuantity(event.target.value)}
                     />
                   </label>
-                  {signError ? <p className="form-error tiny">{signError}</p> : null}
+                  {signError ? <p className="form-error tiny">{t(signError)}</p> : null}
                   <label>
-                    Unit price
+                    {t('Unit price')}
                     <input
                       inputMode="decimal"
                       value={unitPrice}
@@ -3005,7 +3072,7 @@ function HistoryRow({
                     />
                   </label>
                   <label>
-                    Gross amount
+                    {t('Gross amount')}
                     <input
                       inputMode="decimal"
                       value={grossAmount}
@@ -3015,7 +3082,7 @@ function HistoryRow({
                 </>
               ) : null}
               <label>
-                Cash effect delta
+                {t('Cash effect delta')}
                 <input
                   inputMode="decimal"
                   value={cashEffect}
@@ -3023,7 +3090,7 @@ function HistoryRow({
                 />
               </label>
               <label className="span-2">
-                Note
+                {t('Note')}
                 <input value={note} onChange={(event) => setNote(event.target.value)} />
               </label>
               <div className="correction-actions">
@@ -3032,10 +3099,10 @@ function HistoryRow({
                   className="button primary"
                   disabled={busy || signError !== null}
                 >
-                  Record correction
+                  {t('Record correction')}
                 </button>
                 <button type="button" className="button ghost" onClick={onCancel}>
-                  Cancel
+                  {t('Cancel')}
                 </button>
               </div>
             </form>

@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { useI18n } from '../i18n';
+import { localizeDecimal } from '../market-format';
 
 interface LinePoint {
   label: string;
@@ -21,12 +23,13 @@ export function LineChart({
   points,
   height = 200,
   formatValue = (value) => String(value),
-  emptyMessage = 'No data to chart yet.',
+  emptyMessage,
   ariaLabel,
 }: LineChartProps) {
+  const { t } = useI18n();
   const usable = points.filter((point) => Number.isFinite(point.value));
   if (usable.length < 2) {
-    return <p className="muted small chart-empty">{emptyMessage}</p>;
+    return <p className="muted small chart-empty">{emptyMessage ?? t('No data to chart yet.')}</p>;
   }
 
   const width = 640;
@@ -87,7 +90,9 @@ export function LineChart({
       </svg>
       <figcaption className="chart-caption">
         <span>{firstLabel}</span>
-        <span className="muted tiny">Latest {formatValue(usable[usable.length - 1]!.value)}</span>
+        <span className="muted tiny">
+          {t('Latest')} {formatValue(usable[usable.length - 1]!.value)}
+        </span>
         <span>{lastLabel}</span>
       </figcaption>
     </figure>
@@ -108,13 +113,11 @@ interface AllocationBarsProps {
 }
 
 /** Horizontal allocation bars using the value share of each group. */
-export function AllocationBars({
-  items,
-  emptyMessage = 'Nothing to show yet.',
-}: AllocationBarsProps) {
+export function AllocationBars({ items, emptyMessage }: AllocationBarsProps) {
+  const { t } = useI18n();
   const positive = items.filter((item) => Number.isFinite(item.value) && item.value > 0);
   if (positive.length === 0) {
-    return <p className="muted small chart-empty">{emptyMessage}</p>;
+    return <p className="muted small chart-empty">{emptyMessage ?? t('Nothing to show yet.')}</p>;
   }
   const total = positive.reduce((sum, item) => sum + item.value, 0);
 
@@ -130,7 +133,7 @@ export function AllocationBars({
                 {item.note ? <span className="muted tiny"> {item.note}</span> : null}
               </span>
               <span className="muted tiny">
-                {item.display} · {percent.toFixed(1)}%
+                {item.display} · {localizeDecimal(percent.toFixed(1))}%
               </span>
             </div>
             <div className="bar-track" aria-hidden="true">

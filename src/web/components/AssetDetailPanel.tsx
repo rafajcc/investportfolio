@@ -11,6 +11,7 @@ import {
   QUALITY_LABELS,
 } from '../market-format';
 import { LineChart } from './Charts';
+import { useI18n } from '../i18n';
 
 interface AssetDetailPanelProps {
   portfolioId: string;
@@ -47,6 +48,7 @@ function signedClass(value: string | null): string {
  * action in the market-data panel.
  */
 export function AssetDetailPanel({ portfolioId, assetId, onClose }: AssetDetailPanelProps) {
+  const { t, locale } = useI18n();
   const [detail, setDetail] = useState<AssetDetail | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
@@ -84,7 +86,7 @@ export function AssetDetailPanel({ portfolioId, assetId, onClose }: AssetDetailP
   if (status === 'loading' && !detail) {
     return (
       <section className="card card-wide section-gap" aria-busy="true">
-        <p className="muted small">Loading asset detail…</p>
+        <p className="muted small">{t('Loading asset detail…')}</p>
       </section>
     );
   }
@@ -93,13 +95,13 @@ export function AssetDetailPanel({ portfolioId, assetId, onClose }: AssetDetailP
     return (
       <section className="card card-wide section-gap">
         <div className="card-heading">
-          <h2>Asset detail</h2>
+          <h2>{t('Asset detail')}</h2>
           <button type="button" className="button ghost tiny-button" onClick={onClose}>
-            Close
+            {t('Close')}
           </button>
         </div>
         <p className="form-error" role="alert">
-          {error || 'Asset detail could not be loaded.'}
+          {error || t('Asset detail could not be loaded.')}
         </p>
       </section>
     );
@@ -119,91 +121,97 @@ export function AssetDetailPanel({ portfolioId, assetId, onClose }: AssetDetailP
       <div className="card-heading">
         <div>
           <p className="eyebrow">
-            {ASSET_TYPE_LABELS[asset.assetType] ?? asset.assetType}
+            {t(ASSET_TYPE_LABELS[asset.assetType] ?? asset.assetType)}
             {asset.market ? ` · ${asset.market}` : ''}
           </p>
           <h2 id="asset-detail-title">{asset.name}</h2>
           <p className="muted tiny">
-            {asset.ticker ?? 'No ticker'}
+            {asset.ticker ?? t('No ticker')}
             {asset.isin ? ` · ${asset.isin}` : ''} · {asset.quoteCurrency}
-            {asset.isManualValuation ? ' · manual valuation' : ''}
+            {asset.isManualValuation ? t('· manual valuation') : ''}
           </p>
         </div>
         <button type="button" className="button ghost tiny-button" onClick={onClose}>
-          Close
+          {t('Close')}
         </button>
       </div>
 
       {error ? (
         <p className="form-error" role="alert">
-          {error}
+          {t(error)}
         </p>
       ) : null}
 
       <div className="summary-grid">
         <div>
-          <p className="muted tiny">Latest quote</p>
+          <p className="muted tiny">{t('Latest quote')}</p>
           <p className="stat-value">
-            {quote ? formatPrice(quote.price, quote.currency) : 'Unavailable'}
+            {quote ? formatPrice(quote.price, quote.currency) : t('Unavailable')}
           </p>
           <p className="muted tiny">
             {quote
-              ? `${QUALITY_LABELS[quote.quality]} · ${formatTimestamp(quote.asOf)}`
-              : 'No cached quote. Refresh market data to load one.'}
+              ? `${t(QUALITY_LABELS[quote.quality])} · ${formatTimestamp(quote.asOf)}`
+              : t('No cached quote. Refresh market data to load one.')}
           </p>
         </div>
         <div>
-          <p className="muted tiny">Price variation</p>
+          <p className="muted tiny">{t('Price variation')}</p>
           <p className={`stat-value ${signedClass(quote?.change ?? null)}`}>
             {quote?.change === null || quote?.change === undefined
               ? '—'
               : formatPrice(quote.change, quote.currency)}
           </p>
           <p className="muted tiny">
-            {quote ? formatPercent(quote.changePercent) : '—'} vs previous close
+            {quote ? formatPercent(quote.changePercent) : '—'} {t('vs previous close')}
           </p>
         </div>
         <div>
-          <p className="muted tiny">P/E ratio</p>
+          <p className="muted tiny">{t('P/E ratio')}</p>
           <p className="stat-value">{fundamentals?.peRatio ?? '—'}</p>
           <p className="muted tiny">
             {fundamentals
-              ? `Fundamentals as of ${formatTimestamp(fundamentals.asOf)}`
-              : 'Not provided by the configured provider.'}
+              ? t('Fundamentals as of {date}', { date: formatTimestamp(fundamentals.asOf) })
+              : t('Not provided by the configured provider.')}
           </p>
         </div>
         <div>
-          <p className="muted tiny">52-week range</p>
+          <p className="muted tiny">{t('52-week range')}</p>
           <p className="stat-value">{priceRange(fundamentals, quote)}</p>
           <p className="muted tiny">
             {(week52Low ?? week52High)
-              ? `Latest ${quote?.price ?? '—'} ${quote?.currency ?? asset.quoteCurrency}`
-              : 'Not provided by the configured provider.'}
+              ? t('Latest {price} {currency}', {
+                  price: quote?.price ?? '—',
+                  currency: quote?.currency ?? asset.quoteCurrency,
+                })
+              : t('Not provided by the configured provider.')}
           </p>
         </div>
       </div>
 
       <div className="section-gap">
         <div className="card-heading">
-          <h3>Price history</h3>
+          <h3>{t('Price history')}</h3>
           <button
             type="button"
             className="button secondary tiny-button"
             disabled={historyBusy}
             onClick={() => void fetchHistory()}
           >
-            {historyBusy ? 'Fetching…' : 'Fetch history'}
+            {historyBusy ? t('Fetching…') : t('Fetch history')}
           </button>
         </div>
         <p className="muted tiny">
-          Cached daily closes for the last year. Only stored points are charted; missing days are
-          not interpolated.
+          {t(
+            'Cached daily closes for the last year. Only stored points are charted; missing days are not interpolated.',
+          )}
         </p>
         <LineChart
-          ariaLabel={`Price history for ${asset.name}`}
+          ariaLabel={t('Price history for {name}', { name: asset.name })}
           points={chartPoints}
-          formatValue={(value) => `${value.toLocaleString('en-US')} ${historyCurrency}`}
-          emptyMessage="No cached price history yet. Use “Fetch history” to load it explicitly."
+          formatValue={(value) => `${value.toLocaleString(locale)} ${historyCurrency}`}
+          emptyMessage={t(
+            'No cached price history yet. Use “Fetch history” to load it explicitly.',
+          )}
         />
         {detail.history.warnings.map((warning) => (
           <p key={warning} className="muted tiny">
@@ -214,21 +222,21 @@ export function AssetDetailPanel({ portfolioId, assetId, onClose }: AssetDetailP
 
       <div className="grid section-gap">
         <section className="card" aria-labelledby="asset-position-title">
-          <h3 id="asset-position-title">Your position</h3>
+          <h3 id="asset-position-title">{t('Your position')}</h3>
           {position ? (
             <div className="summary-grid">
               <div>
-                <p className="muted tiny">Quantity</p>
+                <p className="muted tiny">{t('Quantity')}</p>
                 <p className="stat-value">{position.quantity}</p>
               </div>
               <div>
-                <p className="muted tiny">Average acquisition cost</p>
+                <p className="muted tiny">{t('Average acquisition cost')}</p>
                 <p className="stat-value">
                   {formatPrice(position.averageUnitCost, position.currency)}
                 </p>
               </div>
               <div>
-                <p className="muted tiny">Current valuation</p>
+                <p className="muted tiny">{t('Current valuation')}</p>
                 <p className="stat-value">
                   {position.valuation && position.baseUnrealizedResult !== null
                     ? displayMoney(
@@ -240,38 +248,40 @@ export function AssetDetailPanel({ portfolioId, assetId, onClose }: AssetDetailP
                         ),
                         detail.baseCurrency,
                       )
-                    : 'Unavailable'}
+                    : t('Unavailable')}
                 </p>
               </div>
             </div>
           ) : (
             <p className="muted small">
-              You do not currently hold this asset in this portfolio. There is no position, cost
-              basis or valuation to show.
+              {t(
+                'You do not currently hold this asset in this portfolio. There is no position, cost basis or valuation to show.',
+              )}
             </p>
           )}
           <p className="muted tiny">
-            Values in the portfolio base currency {detail.baseCurrency}; the ledger stays the source
-            of truth.
+            {t('Values in the portfolio base currency')} {detail.baseCurrency}
+            {t('; the ledger stays the source of truth.')}
           </p>
         </section>
 
         <section className="card" aria-labelledby="asset-dividends-title">
-          <h3 id="asset-dividends-title">Announced dividends</h3>
+          <h3 id="asset-dividends-title">{t('Announced dividends')}</h3>
           {dividends.length === 0 ? (
             <p className="muted small">
-              No announced dividends cached. Provider dividend coverage is limited; received
-              dividends remain ledger transactions.
+              {t(
+                'No announced dividends cached. Provider dividend coverage is limited; received dividends remain ledger transactions.',
+              )}
             </p>
           ) : (
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>Ex date</th>
-                    <th>Pay date</th>
-                    <th className="numeric">Amount</th>
-                    <th>Status</th>
+                    <th>{t('Ex date')}</th>
+                    <th>{t('Pay date')}</th>
+                    <th className="numeric">{t('Amount')}</th>
+                    <th>{t('Status')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -292,24 +302,24 @@ export function AssetDetailPanel({ portfolioId, assetId, onClose }: AssetDetailP
 
       {accountPositions.length > 0 ? (
         <div className="section-gap">
-          <h3>Account breakdown</h3>
+          <h3>{t('Account breakdown')}</h3>
           <div className="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Account</th>
-                  <th className="numeric">Quantity</th>
-                  <th className="numeric">Avg cost</th>
-                  <th className="numeric">Remaining cost</th>
-                  <th className="numeric">Unrealised</th>
-                  <th>Valuation</th>
+                  <th>{t('Account')}</th>
+                  <th className="numeric">{t('Quantity')}</th>
+                  <th className="numeric">{t('Avg cost')}</th>
+                  <th className="numeric">{t('Remaining cost')}</th>
+                  <th className="numeric">{t('Unrealised')}</th>
+                  <th>{t('Valuation')}</th>
                 </tr>
               </thead>
               <tbody>
                 {accountPositions.map((entry) => (
                   <tr key={entry.accountId}>
                     <td>
-                      {entry.accountName ?? entry.institution ?? 'Unknown account'}
+                      {entry.accountName ?? entry.institution ?? t('Unknown account')}
                       <div className="muted tiny">{entry.currency}</div>
                     </td>
                     <td className="numeric">{entry.quantity}</td>
@@ -327,7 +337,7 @@ export function AssetDetailPanel({ portfolioId, assetId, onClose }: AssetDetailP
                     <td className="tiny">
                       {entry.valuation
                         ? `${entry.valuation.source} · ${entry.valuation.asOf}`
-                        : 'Unavailable'}
+                        : t('Unavailable')}
                     </td>
                   </tr>
                 ))}
@@ -340,7 +350,7 @@ export function AssetDetailPanel({ portfolioId, assetId, onClose }: AssetDetailP
       {detail.warnings.length > 0 ? (
         <ul className="warning-list">
           {detail.warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
+            <li key={warning}>{t(warning)}</li>
           ))}
         </ul>
       ) : null}

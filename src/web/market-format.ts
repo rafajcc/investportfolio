@@ -3,6 +3,7 @@ import type {
   MarketFundamental,
   MarketQuote,
 } from '../shared/finance-contracts';
+import { getCurrentLanguage } from './locale';
 
 export const QUALITY_LABELS: Record<MarketDataQuality, string> = {
   live: 'Live',
@@ -11,6 +12,10 @@ export const QUALITY_LABELS: Record<MarketDataQuality, string> = {
   stale: 'Stale',
   unavailable: 'Unavailable',
 };
+
+export function localizeDecimal(value: string): string {
+  return getCurrentLanguage() === 'es' ? value.replace('.', ',') : value;
+}
 
 /** Formats an ISO timestamp for display without pretending to know the timezone. */
 export function formatTimestamp(value: string): string {
@@ -22,12 +27,12 @@ export function formatTimestamp(value: string): string {
 }
 
 export function formatPercent(value: string | null): string {
-  return value === null ? '—' : `${value}%`;
+  return value === null ? '—' : `${localizeDecimal(value)}%`;
 }
 
 /** A price with its own currency; no conversion is implied. */
 export function formatPrice(value: string | null, currency: string): string {
-  return value === null || value === '' ? '—' : `${value} ${currency}`;
+  return value === null || value === '' ? '—' : `${localizeDecimal(value)} ${currency}`;
 }
 
 /** 52-week range from the best available source; each bound may be missing. */
@@ -40,5 +45,5 @@ export function priceRange(
   if (low === null && high === null) {
     return '—';
   }
-  return `${low ?? '—'} – ${high ?? '—'}`;
+  return `${low === null ? '—' : localizeDecimal(low)} – ${high === null ? '—' : localizeDecimal(high)}`;
 }

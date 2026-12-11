@@ -8,6 +8,7 @@ import {
   priceRange,
   QUALITY_LABELS,
 } from '../market-format';
+import { useI18n } from '../i18n';
 
 interface ScreenerPanelProps {
   portfolioId: string;
@@ -81,6 +82,7 @@ function toFilters(form: ScreenerFormState) {
  * unavailable, never treated as zero.
  */
 export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) {
+  const { t } = useI18n();
   const [form, setForm] = useState<ScreenerFormState>(EMPTY_FORM);
   const [result, setResult] = useState<ScreenerResult | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -128,66 +130,67 @@ export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) 
     <section className="card card-wide section-gap" aria-labelledby="screener-title">
       <div className="card-heading">
         <div>
-          <p className="eyebrow">Cached data only</p>
-          <h2 id="screener-title">Asset screener</h2>
+          <p className="eyebrow">{t('Cached data only')}</p>
+          <h2 id="screener-title">{t('Asset screener')}</h2>
         </div>
         {result ? (
           <span className="status-pill">
-            {result.total} match{result.total === 1 ? '' : 'es'} · as of{' '}
+            {result.total} {result.total === 1 ? t('match') : t('matches')} {t('· as of')}{' '}
             {formatTimestamp(result.asOf)}
           </span>
         ) : null}
       </div>
       <p className="muted small">
-        Filters use the asset catalogue plus cached quotes and fundamentals. No provider is called
-        here, and a missing value never counts as zero.
+        {t(
+          'Filters use the asset catalogue plus cached quotes and fundamentals. No provider is called here, and a missing value never counts as zero.',
+        )}
       </p>
 
       <form className="screener-filters section-gap" onSubmit={handleSubmit}>
         <label>
-          <span className="muted tiny">Asset type</span>
+          <span className="muted tiny">{t('Asset type')}</span>
           <select
             value={form.assetType}
             onChange={(event) => update('assetType', event.target.value as AssetType | '')}
           >
-            <option value="">Any</option>
+            <option value="">{t('Any')}</option>
             {ASSET_TYPES.map((type) => (
               <option key={type} value={type}>
-                {ASSET_TYPE_LABELS[type]}
+                {t(ASSET_TYPE_LABELS[type])}
               </option>
             ))}
           </select>
         </label>
         <label>
-          <span className="muted tiny">Search</span>
+          <span className="muted tiny">{t('Search')}</span>
           <input
             type="text"
-            placeholder="Name, ticker, ISIN…"
+            placeholder={t('Name, ticker, ISIN…')}
             value={form.query}
             onChange={(event) => update('query', event.target.value)}
           />
         </label>
         <label>
-          <span className="muted tiny">Market</span>
+          <span className="muted tiny">{t('Market')}</span>
           <input
             type="text"
-            placeholder="e.g. XETRA"
+            placeholder={t('e.g. XETRA')}
             value={form.market}
             onChange={(event) => update('market', event.target.value)}
           />
         </label>
         <label>
-          <span className="muted tiny">Currency</span>
+          <span className="muted tiny">{t('Currency')}</span>
           <input
             type="text"
-            placeholder="e.g. EUR"
+            placeholder={t('e.g. EUR')}
             maxLength={8}
             value={form.currency}
             onChange={(event) => update('currency', event.target.value)}
           />
         </label>
         <label>
-          <span className="muted tiny">P/E min</span>
+          <span className="muted tiny">{t('P/E min')}</span>
           <input
             type="text"
             inputMode="decimal"
@@ -196,7 +199,7 @@ export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) 
           />
         </label>
         <label>
-          <span className="muted tiny">P/E max</span>
+          <span className="muted tiny">{t('P/E max')}</span>
           <input
             type="text"
             inputMode="decimal"
@@ -205,7 +208,7 @@ export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) 
           />
         </label>
         <label>
-          <span className="muted tiny">Change % min</span>
+          <span className="muted tiny">{t('Change % min')}</span>
           <input
             type="text"
             inputMode="decimal"
@@ -214,7 +217,7 @@ export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) 
           />
         </label>
         <label>
-          <span className="muted tiny">Change % max</span>
+          <span className="muted tiny">{t('Change % max')}</span>
           <input
             type="text"
             inputMode="decimal"
@@ -223,7 +226,7 @@ export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) 
           />
         </label>
         <label>
-          <span className="muted tiny">52w position min</span>
+          <span className="muted tiny">{t('52w position min')}</span>
           <input
             type="text"
             inputMode="decimal"
@@ -233,7 +236,7 @@ export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) 
           />
         </label>
         <label>
-          <span className="muted tiny">52w position max</span>
+          <span className="muted tiny">{t('52w position max')}</span>
           <input
             type="text"
             inputMode="decimal"
@@ -244,17 +247,17 @@ export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) 
         </label>
         <div className="screener-actions">
           <button type="submit" className="button primary" disabled={busy}>
-            {busy ? 'Filtering…' : 'Apply filters'}
+            {busy ? t('Filtering…') : t('Apply filters')}
           </button>
           <button type="button" className="button ghost" disabled={busy} onClick={handleReset}>
-            Reset
+            {t('Reset')}
           </button>
         </div>
       </form>
 
       {error ? (
         <p className="form-error" role="alert">
-          {error}
+          {t(error)}
         </p>
       ) : null}
 
@@ -265,26 +268,26 @@ export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) 
       ))}
 
       {status === 'loading' && !result ? (
-        <p className="muted small">Loading assets…</p>
+        <p className="muted small">{t('Loading assets…')}</p>
       ) : result && result.assets.length === 0 ? (
         <p className="muted small">
-          No asset matched these filters. Loosen or clear a filter to see more results.
+          {t('No asset matched these filters. Loosen or clear a filter to see more results.')}
         </p>
       ) : result ? (
         <div className="table-scroll section-gap">
           <table>
             <thead>
               <tr>
-                <th>Asset</th>
-                <th>Type</th>
-                <th>Market</th>
-                <th>Currency</th>
-                <th className="numeric">Price</th>
-                <th className="numeric">Change %</th>
-                <th className="numeric">P/E</th>
-                <th>52-week range</th>
-                <th className="numeric">52w position</th>
-                <th>Data</th>
+                <th>{t('Asset')}</th>
+                <th>{t('Type')}</th>
+                <th>{t('Market')}</th>
+                <th>{t('Currency')}</th>
+                <th className="numeric">{t('Price')}</th>
+                <th className="numeric">{t('Change %')}</th>
+                <th className="numeric">{t('P/E')}</th>
+                <th>{t('52-week range')}</th>
+                <th className="numeric">{t('52w position')}</th>
+                <th>{t('Data')}</th>
               </tr>
             </thead>
             <tbody>
@@ -299,11 +302,11 @@ export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) 
                       {asset.name}
                     </button>
                     <div className="muted tiny">
-                      {asset.ticker ?? 'No ticker'}
+                      {asset.ticker ?? t('No ticker')}
                       {asset.isin ? ` · ${asset.isin}` : ''}
                     </div>
                   </td>
-                  <td>{ASSET_TYPE_LABELS[asset.assetType] ?? asset.assetType}</td>
+                  <td>{t(ASSET_TYPE_LABELS[asset.assetType] ?? asset.assetType)}</td>
                   <td>{asset.market ?? '—'}</td>
                   <td>{asset.quoteCurrency}</td>
                   <td className="numeric">
@@ -319,12 +322,12 @@ export function ScreenerPanel({ portfolioId, onOpenAsset }: ScreenerPanelProps) 
                   <td className="numeric">{asset.peRatio ?? '—'}</td>
                   <td>{priceRange(asset.fundamentals, asset.quote)}</td>
                   <td className="numeric">
-                    {asset.week52Position === null ? '—' : `${asset.week52Position}%`}
+                    {asset.week52Position === null ? '—' : formatPercent(asset.week52Position)}
                   </td>
                   <td className="tiny">
                     {asset.quote
-                      ? QUALITY_LABELS[asset.quote.quality]
-                      : (asset.missingReason ?? '—')}
+                      ? t(QUALITY_LABELS[asset.quote.quality])
+                      : t(asset.missingReason ?? '—')}
                   </td>
                 </tr>
               ))}

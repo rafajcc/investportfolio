@@ -3,6 +3,8 @@ import type { SessionResponse } from '../shared/contracts';
 import { api } from './api/client';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { LanguageSwitcher } from './components/LanguageSwitcher';
+import { useI18n } from './i18n';
 
 type AuthState =
   | { status: 'loading' }
@@ -17,6 +19,7 @@ function replacePath(path: string): void {
 }
 
 export function App() {
+  const { t } = useI18n();
   const [state, setState] = useState<AuthState>({ status: 'loading' });
 
   const loadSession = useCallback(async () => {
@@ -67,7 +70,7 @@ export function App() {
       <main className="centered-page" aria-busy="true">
         <div className="loading-card">
           <span className="spinner" aria-hidden="true" />
-          <p>Checking your session…</p>
+          <p>{t('Checking your session…')}</p>
         </div>
       </main>
     );
@@ -77,11 +80,12 @@ export function App() {
     return (
       <main className="centered-page">
         <section className="card auth-card" aria-labelledby="error-title">
-          <p className="eyebrow">Connection problem</p>
-          <h1 id="error-title">The application could not start</h1>
-          <p className="muted">{state.message}</p>
+          <p className="eyebrow">{t('Connection problem')}</p>
+          <h1 id="error-title">{t('The application could not start')}</h1>
+          <p className="muted">{t(state.message)}</p>
+          <LanguageSwitcher />
           <button type="button" className="button primary" onClick={() => void loadSession()}>
-            Try again
+            {t('Try again')}
           </button>
         </section>
       </main>

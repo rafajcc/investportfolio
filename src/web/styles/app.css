@@ -620,6 +620,21 @@ h2 {
   max-width: 13rem;
 }
 
+.language-switch {
+  align-items: center;
+  display: flex;
+  gap: 0.45rem;
+}
+
+.language-switch select {
+  max-width: 9rem;
+}
+
+.auth-language {
+  justify-content: center;
+  margin-top: 1rem;
+}
+
 .hero-pills {
   align-items: center;
   display: flex;

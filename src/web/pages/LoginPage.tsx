@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import type { SessionResponse } from '../../shared/contracts';
 import { api } from '../api/client';
+import { LanguageSwitcher } from '../components/LanguageSwitcher';
+import { useI18n } from '../i18n';
 
 type LoginMode = 'totp' | 'backup';
 
@@ -9,6 +11,7 @@ interface LoginPageProps {
 }
 
 export function LoginPage({ onAuthenticated }: LoginPageProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<LoginMode>('totp');
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -46,17 +49,17 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
     <main className="centered-page">
       <section className="card auth-card" aria-labelledby="login-title">
         <div className="brand-mark" aria-hidden="true">
-          PCC
+          {t('PCC')}
         </div>
-        <p className="eyebrow">Private portfolio control center</p>
-        <h1 id="login-title">Sign in</h1>
+        <p className="eyebrow">{t('Private portfolio control center')}</p>
+        <h1 id="login-title">{t('Sign in')}</h1>
         <p className="muted auth-intro">
-          This application has a single owner. There is no public signup.
+          {t('This application has a single owner. There is no public signup.')}
         </p>
 
         <form className="auth-form" onSubmit={(event) => void handleSubmit(event)}>
           <label htmlFor="auth-code">
-            {mode === 'totp' ? 'Authenticator code' : 'Backup code'}
+            {mode === 'totp' ? t('Authenticator code') : t('Backup code')}
           </label>
           <input
             id="auth-code"
@@ -84,13 +87,13 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
 
           <p id="auth-help" className="muted small">
             {mode === 'totp'
-              ? 'Enter the current 6-digit code from your authenticator app.'
-              : 'Each backup code can be used once.'}
+              ? t('Enter the current 6-digit code from your authenticator app.')
+              : t('Each backup code can be used once.')}
           </p>
 
           {error ? (
             <p id="auth-error" className="form-error" role="alert">
-              {error}
+              {t(error)}
             </p>
           ) : null}
 
@@ -99,7 +102,7 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
             className="button primary full-width"
             disabled={busy || value.trim().length === 0}
           >
-            {busy ? 'Verifying…' : 'Sign in'}
+            {busy ? t('Verifying…') : t('Sign in')}
           </button>
         </form>
 
@@ -108,12 +111,17 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
           className="link-button"
           onClick={() => switchMode(mode === 'totp' ? 'backup' : 'totp')}
         >
-          {mode === 'totp' ? 'Use a backup code instead' : 'Use an authenticator code instead'}
+          {mode === 'totp'
+            ? t('Use a backup code instead')
+            : t('Use an authenticator code instead')}
         </button>
 
         <p className="muted tiny auth-footer">
-          Protected by TOTP and an HMAC-signed session cookie. No third-party identity service.
+          {t(
+            'Protected by TOTP and an HMAC-signed session cookie. No third-party identity service.',
+          )}
         </p>
+        <LanguageSwitcher compact />
       </section>
     </main>
   );

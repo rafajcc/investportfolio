@@ -8,6 +8,7 @@ import {
   type FinancialAccount,
 } from '../../shared/finance-contracts';
 import { api } from '../api/client';
+import { useI18n } from '../i18n';
 
 const FIELD_LABELS: Record<CsvImportField, string> = {
   tradeDate: 'Trade date',
@@ -52,6 +53,7 @@ export function CsvImportPanel({
   disabled,
   onImported,
 }: CsvImportPanelProps) {
+  const { t } = useI18n();
   const [fileName, setFileName] = useState('');
   const [csvText, setCsvText] = useState('');
   const [delimiter, setDelimiter] = useState('');
@@ -106,7 +108,7 @@ export function CsvImportPanel({
     setExcluded(new Set());
 
     if (file.size > MAX_FILE_BYTES) {
-      setError('The CSV file is too large for a single import.');
+      setError(t('The CSV file is too large for a single import.'));
       return;
     }
 
@@ -134,7 +136,7 @@ export function CsvImportPanel({
 
   const handleRefresh = async () => {
     if (!csvText) {
-      setError('Select a CSV file first.');
+      setError(t('Select a CSV file first.'));
       return;
     }
     setBusy(true);
@@ -191,7 +193,7 @@ export function CsvImportPanel({
     }
     await analyse(csvText, mapping);
     setBusy(false);
-    setStatus('Import finished. The preview now reflects the stored transactions.');
+    setStatus(t('Import finished. The preview now reflects the stored transactions.'));
   };
 
   const headers = preview?.headers ?? [];
@@ -201,20 +203,19 @@ export function CsvImportPanel({
     <section className="card card-wide section-gap" aria-labelledby="csv-import-title">
       <div className="card-heading">
         <div>
-          <p className="eyebrow">Spreadsheet transfer</p>
-          <h2 id="csv-import-title">Import transactions from CSV</h2>
+          <p className="eyebrow">{t('Spreadsheet transfer')}</p>
+          <h2 id="csv-import-title">{t('Import transactions from CSV')}</h2>
         </div>
       </div>
       <p className="muted small">
-        Upload a UTF-8 CSV file, map its columns to the ledger fields and review every row before
-        importing. Rows are imported through the normal transaction validation; existing FIFO and
-        append-only rules are preserved. A stable external reference prevents importing the same row
-        twice.
+        {t(
+          'Upload a UTF-8 CSV file, map its columns to the ledger fields and review every row before importing. Rows are imported through the normal transaction validation; existing FIFO and append-only rules are preserved. A stable external reference prevents importing the same row twice.',
+        )}
       </p>
 
       <div className="transaction-form">
         <label className="span-2">
-          CSV file
+          {t('CSV file')}
           <input
             type="file"
             accept=".csv,text/csv,text/plain"
@@ -223,17 +224,17 @@ export function CsvImportPanel({
           />
         </label>
         <label>
-          Delimiter
+          {t('Delimiter')}
           <select
             value={delimiter}
             onChange={(event) => setDelimiter(event.target.value)}
             disabled={disabled || busy}
           >
-            <option value="">Detect automatically</option>
-            <option value=",">Comma (,)</option>
-            <option value=";">Semicolon (;)</option>
-            <option value={'\t'}>Tab</option>
-            <option value="|">Pipe (|)</option>
+            <option value="">{t('Detect automatically')}</option>
+            <option value=",">{t('Comma (,)')}</option>
+            <option value=";">{t('Semicolon (;)')}</option>
+            <option value={'\t'}>{t('Tab')}</option>
+            <option value="|">{t('Pipe (|)')}</option>
           </select>
         </label>
         <label className="checkbox-row">
@@ -243,16 +244,16 @@ export function CsvImportPanel({
             onChange={(event) => setHasHeader(event.target.checked)}
             disabled={disabled || busy}
           />
-          First row contains column names
+          {t('First row contains column names')}
         </label>
         <label>
-          Default account
+          {t('Default account')}
           <select
             value={defaultAccountId}
             onChange={(event) => setDefaultAccountId(event.target.value)}
             disabled={disabled || busy}
           >
-            <option value="">Use the mapped account column</option>
+            <option value="">{t('Use the mapped account column')}</option>
             {accounts.map((account) => (
               <option key={account.id} value={account.id}>
                 {account.name} ({account.currency})
@@ -267,7 +268,7 @@ export function CsvImportPanel({
             onClick={() => void handleRefresh()}
             disabled={disabled || busy || !csvText}
           >
-            Refresh preview
+            {t('Refresh preview')}
           </button>
           <button
             type="button"
@@ -275,23 +276,27 @@ export function CsvImportPanel({
             onClick={() => void handleImport()}
             disabled={disabled || busy || !preview || rows.length === 0}
           >
-            Import rows
+            {t('Import rows')}
           </button>
         </div>
       </div>
 
-      {fileName ? <p className="muted small">Selected file: {fileName}</p> : null}
-      {error ? <p className="form-error">{error}</p> : null}
+      {fileName ? (
+        <p className="muted small">
+          {t('Selected file:')} {fileName}
+        </p>
+      ) : null}
+      {error ? <p className="form-error">{t(error)}</p> : null}
       {status ? <p className="form-notice">{status}</p> : null}
 
       {result ? (
         <div className="form-notice">
-          <strong>Import summary.</strong> Imported {result.imported}, skipped{' '}
-          {result.skippedDuplicates} duplicate(s), rejected {result.rejected} and excluded{' '}
-          {result.excluded} row(s).{' '}
+          <strong>{t('Import summary.')}</strong> {t('Imported')} {result.imported}
+          {t(', skipped')} {result.skippedDuplicates} {t('duplicate(s), rejected')}{' '}
+          {result.rejected} {t('and excluded')} {result.excluded} {t('row(s).')}{' '}
           {result.rows.some((row) => row.status === 'rejected')
-            ? 'Rejected rows were not stored.'
-            : 'Every accepted row was stored.'}
+            ? t('Rejected rows were not stored.')
+            : t('Every accepted row was stored.')}
         </div>
       ) : null}
 
@@ -300,7 +305,7 @@ export function CsvImportPanel({
           {preview.warnings.length > 0 ? (
             <ul className="warning-list">
               {preview.warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
+                <li key={warning}>{t(warning)}</li>
               ))}
             </ul>
           ) : null}
@@ -308,14 +313,14 @@ export function CsvImportPanel({
           <div className="transaction-form">
             {CSV_IMPORT_FIELDS.map((field) => (
               <label key={field}>
-                {FIELD_LABELS[field]}
+                {t(FIELD_LABELS[field])}
                 {REQUIRED_FIELDS.has(field) ? ' *' : ''}
                 <select
                   value={mapping[field] ?? ''}
                   onChange={(event) => handleMappingChange(field, event.target.value)}
                   disabled={disabled || busy}
                 >
-                  <option value="">Not mapped</option>
+                  <option value="">{t('Not mapped')}</option>
                   {headers.map((header) => (
                     <option key={header} value={header}>
                       {header}
@@ -327,9 +332,9 @@ export function CsvImportPanel({
           </div>
 
           <p className="muted small">
-            {preview.rowCount} data row(s): {preview.validCount} ready, {preview.invalidCount}{' '}
-            invalid, {preview.duplicateCount} duplicate(s). Invalid rows are never stored; fix the
-            mapping or exclude them.
+            {preview.rowCount} {t('data row(s):')} {preview.validCount} {t('ready,')}{' '}
+            {preview.invalidCount} {t('invalid,')} {preview.duplicateCount}{' '}
+            {t('duplicate(s). Invalid rows are never stored; fix the mapping or exclude them.')}
           </p>
 
           {rows.length > 0 ? (
@@ -338,28 +343,28 @@ export function CsvImportPanel({
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>Status</th>
-                    <th>Date</th>
-                    <th>Type</th>
-                    <th>Asset</th>
-                    <th>Account</th>
-                    <th className="numeric">Quantity</th>
-                    <th className="numeric">Amount</th>
-                    <th>Currency</th>
-                    <th>Details</th>
-                    <th>Exclude</th>
+                    <th>{t('Status')}</th>
+                    <th>{t('Date')}</th>
+                    <th>{t('Type')}</th>
+                    <th>{t('Asset')}</th>
+                    <th>{t('Account')}</th>
+                    <th className="numeric">{t('Quantity')}</th>
+                    <th className="numeric">{t('Amount')}</th>
+                    <th>{t('Currency')}</th>
+                    <th>{t('Details')}</th>
+                    <th>{t('Exclude')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((row) => {
                     const isExcluded = excluded.has(row.rowNumber);
                     const rowStatus = isExcluded
-                      ? 'Excluded'
+                      ? t('Excluded')
                       : !row.valid
-                        ? 'Invalid'
+                        ? t('Invalid')
                         : row.duplicate
-                          ? 'Duplicate'
-                          : 'Ready';
+                          ? t('Duplicate')
+                          : t('Ready');
                     return (
                       <tr key={row.rowNumber}>
                         <td>{row.rowNumber}</td>
@@ -392,7 +397,7 @@ export function CsvImportPanel({
                             checked={isExcluded}
                             onChange={() => toggleExcluded(row.rowNumber)}
                             disabled={disabled || busy}
-                            aria-label={`Exclude row ${row.rowNumber}`}
+                            aria-label={t('Exclude row {number}', { number: row.rowNumber })}
                           />
                         </td>
                       </tr>
@@ -403,7 +408,7 @@ export function CsvImportPanel({
             </div>
           ) : (
             <p className="muted small">
-              Map at least the transaction type and trade date columns to validate the rows.
+              {t('Map at least the transaction type and trade date columns to validate the rows.')}
             </p>
           )}
         </>

@@ -5,7 +5,14 @@ import type {
   MarketHistoryResult,
 } from '../../shared/finance-contracts';
 import { api } from '../api/client';
-import { formatPercent, formatTimestamp, priceRange, QUALITY_LABELS } from '../market-format';
+import {
+  formatPercent,
+  formatPrice,
+  formatTimestamp,
+  priceRange,
+  QUALITY_LABELS,
+} from '../market-format';
+import { useI18n } from '../i18n';
 
 interface MarketDataPanelProps {
   portfolioId: string;
@@ -24,6 +31,7 @@ function AssetRowView({
   busy: boolean;
   onApply: (view: MarketAssetView) => void;
 }) {
+  const { t } = useI18n();
   const { quote, fundamentals } = view;
   const canApply = Boolean(quote) && !disabled && !busy;
   return (
@@ -31,25 +39,25 @@ function AssetRowView({
       <td>
         <strong>{view.assetName}</strong>
         <div className="muted tiny">
-          {view.ticker ?? 'No ticker'}
+          {view.ticker ?? t('No ticker')}
           {view.isin ? ` · ${view.isin}` : ''}
         </div>
       </td>
       <td className="numeric">
-        {quote ? `${quote.price} ${quote.currency}` : '—'}
+        {quote ? formatPrice(quote.price, quote.currency) : '—'}
         {quote?.changePercent ? (
           <div className="muted tiny">{formatPercent(quote.changePercent)}</div>
         ) : null}
       </td>
       <td>
-        {quote ? QUALITY_LABELS[quote.quality] : 'Unavailable'}
+        {quote ? t(QUALITY_LABELS[quote.quality]) : t('Unavailable')}
         {quote ? <div className="muted tiny">{formatTimestamp(quote.asOf)}</div> : null}
       </td>
       <td>{priceRange(fundamentals, quote)}</td>
       <td className="numeric">{fundamentals?.peRatio ?? '—'}</td>
       <td>
         {view.missingReason ? (
-          <span className="muted small">{view.missingReason}</span>
+          <span className="muted small">{t(view.missingReason)}</span>
         ) : (
           <button
             type="button"
@@ -57,7 +65,7 @@ function AssetRowView({
             disabled={!canApply}
             onClick={() => onApply(view)}
           >
-            Apply as valuation
+            {t('Apply as valuation')}
           </button>
         )}
       </td>
@@ -66,6 +74,7 @@ function AssetRowView({
 }
 
 export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketDataPanelProps) {
+  const { t } = useI18n();
   const [overview, setOverview] = useState<MarketDataOverview | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -113,7 +122,12 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
       'quotes',
       () => api.refreshMarketData(portfolioId),
       (data) =>
-        `Quotes refreshed. ${data.warnings.length > 0 ? data.warnings.join(' ') : 'Cached prices updated.'}`,
+        t('Quotes refreshed. {detail}', {
+          detail:
+            data.warnings.length > 0
+              ? data.warnings.map((warning) => t(warning)).join(' ')
+              : t('Cached prices updated.'),
+        }),
     );
 
   const refreshFx = () =>
@@ -121,7 +135,12 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
       'fx',
       () => api.refreshMarketFx(portfolioId),
       (data) =>
-        `Market FX refreshed. ${data.warnings.length > 0 ? data.warnings.join(' ') : 'Rates updated.'}`,
+        t('Market FX refreshed. {detail}', {
+          detail:
+            data.warnings.length > 0
+              ? data.warnings.map((warning) => t(warning)).join(' ')
+              : t('Rates updated.'),
+        }),
     );
 
   const refreshDividends = () =>
@@ -129,7 +148,12 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
       'dividends',
       () => api.refreshMarketDividends(portfolioId),
       (data) =>
-        `Announced dividends refreshed. ${data.warnings.length > 0 ? data.warnings.join(' ') : 'These are not received cash.'}`,
+        t('Announced dividends refreshed. {detail}', {
+          detail:
+            data.warnings.length > 0
+              ? data.warnings.map((warning) => t(warning)).join(' ')
+              : t('These are not received cash.'),
+        }),
     );
 
   const applyQuote = async (view: MarketAssetView) => {
@@ -142,7 +166,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
     let response = await api.applyMarketQuote(portfolioId, { assetId: view.assetId });
     if (!response.ok && response.code === 'CONFLICT') {
       const confirmed = window.confirm(
-        'A manual valuation already exists for this date. Replace it with the market price?',
+        t('A manual valuation already exists for this date. Replace it with the market price?'),
       );
       if (!confirmed) {
         setApplying('');
@@ -160,9 +184,13 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
     }
     const warnings = response.data.warnings;
     setStatus(
-      `Created a ${response.data.valuation.source} valuation for ${view.assetName} at ${response.data.quote.price} ${response.data.quote.currency}.${
-        warnings.length > 0 ? ` ${warnings.join(' ')}` : ''
-      }`,
+      t('Created a {source} valuation for {name} at {price} {currency}. {detail}', {
+        source: t(response.data.valuation.source),
+        name: view.assetName,
+        price: response.data.quote.price,
+        currency: response.data.quote.currency,
+        detail: warnings.length > 0 ? warnings.map((warning) => t(warning)).join(' ') : '',
+      }).trim(),
     );
     await onApplied();
     await load();
@@ -189,11 +217,15 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
       <section className="card card-wide section-gap" aria-labelledby="market-data-title">
         <div className="card-heading">
           <div>
-            <p className="eyebrow">Optional feed</p>
-            <h2 id="market-data-title">Market data</h2>
+            <p className="eyebrow">{t('Optional feed')}</p>
+            <h2 id="market-data-title">{t('Market data')}</h2>
           </div>
         </div>
-        {error ? <p className="form-error">{error}</p> : <p className="muted small">Loading…</p>}
+        {error ? (
+          <p className="form-error">{t(error)}</p>
+        ) : (
+          <p className="muted small">{t('Loading…')}</p>
+        )}
       </section>
     );
   }
@@ -208,8 +240,8 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
     <section className="card card-wide section-gap" aria-labelledby="market-data-title">
       <div className="card-heading">
         <div>
-          <p className="eyebrow">Optional feed</p>
-          <h2 id="market-data-title">Market data</h2>
+          <p className="eyebrow">{t('Optional feed')}</p>
+          <h2 id="market-data-title">{t('Market data')}</h2>
         </div>
         <div className="field-row">
           <button
@@ -218,7 +250,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
             onClick={() => void refreshQuotes()}
             disabled={disabled || busy !== ''}
           >
-            {busy === 'quotes' ? 'Refreshing…' : 'Refresh quotes'}
+            {busy === 'quotes' ? t('Refreshing…') : t('Refresh quotes')}
           </button>
           <button
             type="button"
@@ -226,7 +258,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
             onClick={() => void refreshFx()}
             disabled={disabled || busy !== ''}
           >
-            {busy === 'fx' ? 'Refreshing…' : 'Refresh FX'}
+            {busy === 'fx' ? t('Refreshing…') : t('Refresh FX')}
           </button>
           <button
             type="button"
@@ -234,22 +266,23 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
             onClick={() => void refreshDividends()}
             disabled={disabled || busy !== ''}
           >
-            {busy === 'dividends' ? 'Refreshing…' : 'Refresh dividends'}
+            {busy === 'dividends' ? t('Refreshing…') : t('Refresh dividends')}
           </button>
         </div>
       </div>
       <p className="muted small">
-        Market data is informational. Refreshing only updates the local cache; it never changes the
-        ledger or replaces a manual valuation automatically. Applying a quote is a deliberate action
-        that creates a <em>market</em> valuation.
+        {t(
+          'Market data is informational. Refreshing only updates the local cache; it never changes the ledger or replaces a manual valuation automatically. Applying a quote is a deliberate action that creates a',
+        )}{' '}
+        <em>{t('market')}</em> {t('valuation.')}
       </p>
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <p className="form-error">{t(error)}</p> : null}
       {status ? <p className="form-notice">{status}</p> : null}
       {overview.warnings.length > 0 ? (
         <ul className="warning-list">
           {overview.warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
+            <li key={warning}>{t(warning)}</li>
           ))}
         </ul>
       ) : null}
@@ -257,10 +290,10 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
       <table>
         <thead>
           <tr>
-            <th>Provider</th>
-            <th>Status</th>
-            <th>Supports</th>
-            <th>Licence</th>
+            <th>{t('Provider')}</th>
+            <th>{t('Status')}</th>
+            <th>{t('Supports')}</th>
+            <th>{t('Licence')}</th>
           </tr>
         </thead>
         <tbody>
@@ -268,7 +301,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
             <tr key={provider.id}>
               <td>{provider.id}</td>
               <td>
-                {provider.configured ? 'Configured' : 'Not configured'}
+                {provider.configured ? t('Configured') : t('Not configured')}
                 <div className="muted tiny">{provider.note}</div>
               </td>
               <td>
@@ -291,12 +324,12 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
       <table>
         <thead>
           <tr>
-            <th>Asset</th>
-            <th className="numeric">Price</th>
-            <th>Quality · as of</th>
-            <th>52-week range</th>
-            <th className="numeric">P/E</th>
-            <th>Valuation</th>
+            <th>{t('Asset')}</th>
+            <th className="numeric">{t('Price')}</th>
+            <th>{t('Quality · as of')}</th>
+            <th>{t('52-week range')}</th>
+            <th className="numeric">{t('P/E')}</th>
+            <th>{t('Valuation')}</th>
           </tr>
         </thead>
         <tbody>
@@ -312,7 +345,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
           {overview.assets.length === 0 ? (
             <tr>
               <td colSpan={6} className="muted small">
-                No active assets. Add an asset with a ticker to enable market data.
+                {t('No active assets. Add an asset with a ticker to enable market data.')}
               </td>
             </tr>
           ) : null}
@@ -320,10 +353,11 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
       </table>
 
       <div>
-        <h3>Price history</h3>
+        <h3>{t('Price history')}</h3>
         <p className="muted small">
-          Cached bars are returned first; fetching is an explicit action and uses the history
-          provider&apos;s quota.
+          {t(
+            "Cached bars are returned first; fetching is an explicit action and uses the history provider's quota.",
+          )}
         </p>
         <div className="field-row">
           <select
@@ -334,7 +368,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
             }}
             disabled={disabled || historyBusy}
           >
-            <option value="">Select an asset</option>
+            <option value="">{t('Select an asset')}</option>
             {overview.assets
               .filter((view) => view.ticker)
               .map((view) => (
@@ -349,7 +383,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
             onClick={() => void loadHistory(false)}
             disabled={disabled || historyBusy || !historyAssetId}
           >
-            Cached history
+            {t('Cached history')}
           </button>
           <button
             type="button"
@@ -357,7 +391,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
             onClick={() => void loadHistory(true)}
             disabled={disabled || historyBusy || !historyAssetId}
           >
-            Fetch history
+            {t('Fetch history')}
           </button>
         </div>
         {history ? (
@@ -365,7 +399,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
             {history.warnings.length > 0 ? (
               <ul className="warning-list">
                 {history.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
+                  <li key={warning}>{t(warning)}</li>
                 ))}
               </ul>
             ) : null}
@@ -373,12 +407,12 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
               <table>
                 <thead>
                   <tr>
-                    <th>Date</th>
-                    <th className="numeric">Open</th>
-                    <th className="numeric">High</th>
-                    <th className="numeric">Low</th>
-                    <th className="numeric">Close</th>
-                    <th>Currency</th>
+                    <th>{t('Date')}</th>
+                    <th className="numeric">{t('Open')}</th>
+                    <th className="numeric">{t('High')}</th>
+                    <th className="numeric">{t('Low')}</th>
+                    <th className="numeric">{t('Close')}</th>
+                    <th>{t('Currency')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -399,7 +433,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
               </table>
             ) : (
               <p className="muted small">
-                No cached bars for the last year. Fetch history to load them.
+                {t('No cached bars for the last year. Fetch history to load them.')}
               </p>
             )}
           </>
@@ -408,10 +442,11 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
 
       {announcedDividends.length > 0 ? (
         <div>
-          <h3>Announced dividends</h3>
+          <h3>{t('Announced dividends')}</h3>
           <p className="muted small">
-            These are market announcements, not received cash. Received dividends continue to come
-            from DIVIDEND transactions in the ledger.
+            {t(
+              'These are market announcements, not received cash. Received dividends continue to come from DIVIDEND transactions in the ledger.',
+            )}
           </p>
           <ul className="compact-list">
             {announcedDividends.slice(0, 10).map((dividend) => (
@@ -420,7 +455,8 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
                   {dividend.assetName} · {dividend.amount} {dividend.currency} · {dividend.status}
                 </span>
                 <span className="muted tiny">
-                  Ex {dividend.exDate ?? '—'} · Pay {dividend.payDate ?? '—'} · {dividend.source}
+                  {t('Ex')} {dividend.exDate ?? '—'} {t('· Pay')} {dividend.payDate ?? '—'} ·{' '}
+                  {dividend.source}
                 </span>
               </li>
             ))}
@@ -430,7 +466,7 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
 
       {overview.fxRates.length > 0 ? (
         <div>
-          <h3>Observed FX rates</h3>
+          <h3>{t('Observed FX rates')}</h3>
           <ul className="compact-list">
             {overview.fxRates.slice(0, 8).map((rate) => (
               <li key={rate.id} className="static-row">
@@ -438,14 +474,15 @@ export function MarketDataPanel({ portfolioId, disabled, onApplied }: MarketData
                   {rate.fromCurrency}/{rate.toCurrency} · {rate.rate}
                 </span>
                 <span className="muted tiny">
-                  {rate.rateDate} · {rate.source} · {QUALITY_LABELS[rate.quality]}
+                  {rate.rateDate} · {rate.source} · {t(QUALITY_LABELS[rate.quality])}
                 </span>
               </li>
             ))}
           </ul>
           <p className="muted small">
-            Manual FX rates take precedence when a quote is applied. Market rates never rewrite a
-            transaction&apos;s historical FX.
+            {t(
+              "Manual FX rates take precedence when a quote is applied. Market rates never rewrite a transaction's historical FX.",
+            )}
           </p>
         </div>
       ) : null}

@@ -1,5 +1,7 @@
 import type { DashboardSummary } from '../../shared/finance-contracts';
 import { displayMoney } from '../format';
+import { formatPercent } from '../market-format';
+import { useI18n } from '../i18n';
 
 interface DashboardOverviewProps {
   summary: DashboardSummary;
@@ -11,7 +13,7 @@ function signedMoney(value: string, currency: string): string {
 }
 
 function percent(value: string | null): string {
-  return value === null ? '—' : `${value}%`;
+  return formatPercent(value);
 }
 
 /**
@@ -19,6 +21,7 @@ function percent(value: string | null): string {
  * it covers; unpriced or unquoted positions are counted, never assumed flat.
  */
 export function DashboardOverview({ summary, onOpenAsset }: DashboardOverviewProps) {
+  const { t } = useI18n();
   const { performance, dividends } = summary;
   const daily = performance.daily;
   const overall = performance.overall;
@@ -27,50 +30,58 @@ export function DashboardOverview({ summary, onOpenAsset }: DashboardOverviewPro
     <section className="card card-wide section-gap" aria-labelledby="overview-title">
       <div className="card-heading">
         <div>
-          <p className="eyebrow">Phase 5 · Application view</p>
-          <h2 id="overview-title">Portfolio overview</h2>
+          <p className="eyebrow">{t('Phase 5 · Application view')}</p>
+          <h2 id="overview-title">{t('Portfolio overview')}</h2>
         </div>
-        <span className="status-pill">As of {summary.asOf}</span>
+        <span className="status-pill">
+          {t('As of')} {summary.asOf}
+        </span>
       </div>
 
       <div className="summary-grid">
         <div>
-          <p className="muted tiny">Total portfolio value</p>
+          <p className="muted tiny">{t('Total portfolio value')}</p>
           <p className="stat-value">{displayMoney(summary.totalBaseValue, summary.baseCurrency)}</p>
           <p className="muted tiny">
-            {summary.pricedCount} valued · {summary.unpricedCount} unpriced
+            {summary.pricedCount} {t('valued ·')} {summary.unpricedCount} {t('unpriced')}
           </p>
         </div>
         <div>
-          <p className="muted tiny">Daily market movement</p>
+          <p className="muted tiny">{t('Daily market movement')}</p>
           <p
             className={`stat-value ${Number(daily.changeBase) < 0 ? 'negative' : Number(daily.changeBase) > 0 ? 'positive' : ''}`}
           >
             {signedMoney(daily.changeBase, summary.baseCurrency)}
           </p>
           <p className="muted tiny">
-            {percent(daily.changePercent)} of covered holdings · {daily.coveredPositions} priced
-            {daily.missingPositions > 0 ? ` · ${daily.missingPositions} missing` : ''}
+            {percent(daily.changePercent)} {t('of covered holdings ·')} {daily.coveredPositions}{' '}
+            {t('priced')}
+            {daily.missingPositions > 0
+              ? ` ${t('· {count} missing', { count: daily.missingPositions })}`
+              : ''}
           </p>
         </div>
         <div>
-          <p className="muted tiny">Overall result</p>
+          <p className="muted tiny">{t('Overall result')}</p>
           <p
             className={`stat-value ${Number(overall.totalBase) < 0 ? 'negative' : Number(overall.totalBase) > 0 ? 'positive' : ''}`}
           >
             {signedMoney(overall.totalBase, summary.baseCurrency)}
           </p>
           <p className="muted tiny">
-            {signedMoney(overall.unrealizedBase, summary.baseCurrency)} unrealised ·{' '}
-            {signedMoney(overall.realizedBase, summary.baseCurrency)} realised
+            {signedMoney(overall.unrealizedBase, summary.baseCurrency)} {t('unrealised ·')}{' '}
+            {signedMoney(overall.realizedBase, summary.baseCurrency)} {t('realised')}
           </p>
         </div>
         <div>
-          <p className="muted tiny">Dividend income (net)</p>
+          <p className="muted tiny">{t('Dividend income (net)')}</p>
           <p className="stat-value">{displayMoney(dividends.netAmount, summary.baseCurrency)}</p>
           <p className="muted tiny">
-            {dividends.count} payment{dividends.count === 1 ? '' : 's'}
-            {dividends.correctedCount > 0 ? ` · ${dividends.correctedCount} corrected` : ''}
+            {dividends.count} {t('payment')}
+            {dividends.count === 1 ? '' : t('s')}
+            {dividends.correctedCount > 0
+              ? ` ${t('· {count} corrected', { count: dividends.correctedCount })}`
+              : ''}
           </p>
         </div>
       </div>
@@ -83,29 +94,30 @@ export function DashboardOverview({ summary, onOpenAsset }: DashboardOverviewPro
       {summary.warnings.length > 0 ? (
         <ul className="warning-list">
           {summary.warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
+            <li key={warning}>{t(warning)}</li>
           ))}
         </ul>
       ) : null}
 
       <div className="section-gap">
-        <h3>Recent market movements</h3>
+        <h3>{t('Recent market movements')}</h3>
         {summary.movements.length === 0 ? (
           <p className="muted small">
-            No cached quotes yet. Refresh market data to see recent movements. The dashboard remains
-            usable without a provider.
+            {t(
+              'No cached quotes yet. Refresh market data to see recent movements. The dashboard remains usable without a provider.',
+            )}
           </p>
         ) : (
           <div className="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Asset</th>
-                  <th className="numeric">Price</th>
-                  <th className="numeric">Change</th>
-                  <th className="numeric">Change %</th>
-                  <th>Quality</th>
-                  <th>Observed</th>
+                  <th>{t('Asset')}</th>
+                  <th className="numeric">{t('Price')}</th>
+                  <th className="numeric">{t('Change')}</th>
+                  <th className="numeric">{t('Change %')}</th>
+                  <th>{t('Quality')}</th>
+                  <th>{t('Observed')}</th>
                 </tr>
               </thead>
               <tbody>

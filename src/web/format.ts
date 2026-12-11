@@ -1,4 +1,5 @@
 import { formatDecimal, SCALES } from '../domain/money/decimal';
+import { getCurrentLanguage } from './locale';
 
 /**
  * Dashboard money rendering. Uses the domain half-up formatter so the UI rounds
@@ -13,7 +14,10 @@ export function displayMoney(value: string | null | undefined, currency: string)
   const negative = formatted.startsWith('-');
   const unsigned = negative ? formatted.slice(1) : formatted;
   const [integer = '0', fraction = ''] = unsigned.split('.');
-  const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/gu, ',');
+  const groupedEn = integer.replace(/\B(?=(\d{3})+(?!\d))/gu, ',');
+  const spanish = getCurrentLanguage() === 'es';
+  const grouped = spanish ? groupedEn.replaceAll(',', '.') : groupedEn;
+  const decimalSeparator = spanish ? ',' : '.';
   const decimals = fraction.padEnd(SCALES.displayMoney, '0');
-  return `${negative ? '−' : ''}${grouped}.${decimals} ${currency}`;
+  return `${negative ? '−' : ''}${grouped}${decimalSeparator}${decimals} ${currency}`;
 }

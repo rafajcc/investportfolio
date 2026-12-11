@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { Asset, Watchlist } from '../../shared/finance-contracts';
 import { api, type ApiResult } from '../api/client';
 import { formatPercent, formatPrice, formatTimestamp, QUALITY_LABELS } from '../market-format';
+import { useI18n } from '../i18n';
 
 interface WatchlistPanelProps {
   portfolioId: string;
@@ -20,6 +21,7 @@ export function WatchlistPanel({
   disabled,
   onOpenAsset,
 }: WatchlistPanelProps) {
+  const { t } = useI18n();
   const [watchlists, setWatchlists] = useState<Watchlist[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -156,21 +158,23 @@ export function WatchlistPanel({
     <section className="card card-wide section-gap" aria-labelledby="watchlists-title">
       <div className="card-heading">
         <div>
-          <p className="eyebrow">Follow without trading</p>
-          <h2 id="watchlists-title">Watchlists</h2>
+          <p className="eyebrow">{t('Follow without trading')}</p>
+          <h2 id="watchlists-title">{t('Watchlists')}</h2>
         </div>
         <span className="status-pill">
-          {watchlists.length} list{watchlists.length === 1 ? '' : 's'}
+          {watchlists.length} {t('list')}
+          {watchlists.length === 1 ? '' : t('s')}
         </span>
       </div>
       <p className="muted small">
-        Watchlists only reference assets. They do not create alerts, notifications or trades, and
-        prices are shown only when already cached.
+        {t(
+          'Watchlists only reference assets. They do not create alerts, notifications or trades, and prices are shown only when already cached.',
+        )}
       </p>
 
       {error ? (
         <p className="form-error" role="alert">
-          {error}
+          {t(error)}
         </p>
       ) : null}
 
@@ -178,12 +182,12 @@ export function WatchlistPanel({
         <div>
           <form className="inline-form" onSubmit={handleCreate}>
             <label>
-              <span className="muted tiny">New watchlist</span>
+              <span className="muted tiny">{t('New watchlist')}</span>
               <input
                 type="text"
                 value={newName}
                 maxLength={120}
-                placeholder="e.g. European ETFs"
+                placeholder={t('e.g. European ETFs')}
                 disabled={disabled || busy}
                 onChange={(event) => setNewName(event.target.value)}
               />
@@ -193,13 +197,15 @@ export function WatchlistPanel({
               className="button secondary"
               disabled={disabled || busy || !newName.trim()}
             >
-              Create
+              {t('Create')}
             </button>
           </form>
 
-          {status === 'loading' ? <p className="muted small">Loading watchlists…</p> : null}
+          {status === 'loading' ? <p className="muted small">{t('Loading watchlists…')}</p> : null}
           {status === 'ready' && watchlists.length === 0 ? (
-            <p className="muted small">No watchlists yet. Create one to start following assets.</p>
+            <p className="muted small">
+              {t('No watchlists yet. Create one to start following assets.')}
+            </p>
           ) : null}
           <ul className="compact-list">
             {watchlists.map((watchlist) => (
@@ -210,7 +216,9 @@ export function WatchlistPanel({
                   onClick={() => setSelectedId(watchlist.id)}
                 >
                   <span>{watchlist.name}</span>
-                  <span className="muted tiny">{watchlist.items.length} assets</span>
+                  <span className="muted tiny">
+                    {watchlist.items.length} {t('assets')}
+                  </span>
                 </button>
               </li>
             ))}
@@ -222,7 +230,7 @@ export function WatchlistPanel({
             <>
               <form className="inline-form" onSubmit={handleRename}>
                 <label>
-                  <span className="muted tiny">Rename watchlist</span>
+                  <span className="muted tiny">{t('Rename watchlist')}</span>
                   <input
                     type="text"
                     value={renameName}
@@ -238,7 +246,7 @@ export function WatchlistPanel({
                     disabled || busy || !renameName.trim() || renameName.trim() === selected.name
                   }
                 >
-                  Save name
+                  {t('Save name')}
                 </button>
                 <button
                   type="button"
@@ -246,19 +254,19 @@ export function WatchlistPanel({
                   disabled={disabled || busy}
                   onClick={() => void handleDelete()}
                 >
-                  Delete list
+                  {t('Delete list')}
                 </button>
               </form>
 
               <form className="inline-form section-gap" onSubmit={handleAdd}>
                 <label>
-                  <span className="muted tiny">Add asset</span>
+                  <span className="muted tiny">{t('Add asset')}</span>
                   <select
                     value={addAssetId}
                     disabled={disabled || busy || availableAssets.length === 0}
                     onChange={(event) => setAddAssetId(event.target.value)}
                   >
-                    <option value="">Select an asset…</option>
+                    <option value="">{t('Select an asset…')}</option>
                     {availableAssets.map((asset) => (
                       <option key={asset.id} value={asset.id}>
                         {asset.name}
@@ -272,22 +280,22 @@ export function WatchlistPanel({
                   className="button secondary"
                   disabled={disabled || busy || !addAssetId}
                 >
-                  Add
+                  {t('Add')}
                 </button>
               </form>
 
               {selected.items.length === 0 ? (
-                <p className="muted small">This watchlist is empty.</p>
+                <p className="muted small">{t('This watchlist is empty.')}</p>
               ) : (
                 <div className="table-scroll section-gap">
                   <table>
                     <thead>
                       <tr>
-                        <th>Asset</th>
-                        <th className="numeric">Latest price</th>
-                        <th className="numeric">Change</th>
-                        <th>Quality</th>
-                        <th>Observed</th>
+                        <th>{t('Asset')}</th>
+                        <th className="numeric">{t('Latest price')}</th>
+                        <th className="numeric">{t('Change')}</th>
+                        <th>{t('Quality')}</th>
+                        <th>{t('Observed')}</th>
                         <th />
                       </tr>
                     </thead>
@@ -303,7 +311,7 @@ export function WatchlistPanel({
                               {item.assetName}
                             </button>
                             <div className="muted tiny">
-                              {item.ticker ?? 'No ticker'}
+                              {item.ticker ?? t('No ticker')}
                               {item.market ? ` · ${item.market}` : ''}
                             </div>
                           </td>
@@ -317,7 +325,9 @@ export function WatchlistPanel({
                           >
                             {item.quote ? formatPercent(item.quote.changePercent) : '—'}
                           </td>
-                          <td>{item.quote ? QUALITY_LABELS[item.quote.quality] : 'Unavailable'}</td>
+                          <td>
+                            {item.quote ? t(QUALITY_LABELS[item.quote.quality]) : t('Unavailable')}
+                          </td>
                           <td className="tiny">
                             {item.quote ? formatTimestamp(item.quote.asOf) : '—'}
                           </td>
@@ -328,7 +338,7 @@ export function WatchlistPanel({
                               disabled={disabled || busy}
                               onClick={() => void handleRemove(item.assetId)}
                             >
-                              Remove
+                              {t('Remove')}
                             </button>
                           </td>
                         </tr>
@@ -339,13 +349,14 @@ export function WatchlistPanel({
               )}
               {selected.items.some((item) => item.quote === null) ? (
                 <p className="muted tiny">
-                  Assets without a cached quote are listed without a price rather than assumed
-                  unchanged.
+                  {t(
+                    'Assets without a cached quote are listed without a price rather than assumed unchanged.',
+                  )}
                 </p>
               ) : null}
             </>
           ) : (
-            <p className="muted small">Select or create a watchlist to manage its assets.</p>
+            <p className="muted small">{t('Select or create a watchlist to manage its assets.')}</p>
           )}
         </div>
       </div>
