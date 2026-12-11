@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import type { SessionResponse } from '../../shared/contracts';
+import type { BackupCodesResponse, SessionResponse } from '../../shared/contracts';
 import {
   ASSET_TYPES,
   LEDGER_TRANSACTION_TYPES,
@@ -67,6 +67,22 @@ function formatDate(value: string): string {
   const [year, month, day] = value.split('-');
   return year && month && day ? `${day}/${month}/${year}` : value;
 }
+
+const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+function formatDateTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : dateTimeFormatter.format(date);
+}
+
+type BackupCodeState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; data: BackupCodesResponse }
+  | { status: 'error'; message: string };
 
 interface TransactionFormState {
   type: LedgerTransactionType;
@@ -138,6 +154,7 @@ export function DashboardPage({
   const [positionScope, setPositionScope] = useState<'portfolio' | 'account'>('portfolio');
   const [correctionId, setCorrectionId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [backupCodes, setBackupCodes] = useState<BackupCodeState>({ status: 'idle' });
   const [historyFilters, setHistoryFilters] = useState<HistoryFilters>(EMPTY_HISTORY_FILTERS);
   const [historyOffset, setHistoryOffset] = useState(0);
   const [historyHasNext, setHistoryHasNext] = useState(false);
@@ -771,6 +788,23 @@ export function DashboardPage({
       currency: asset?.quoteCurrency ?? current.currency,
     }));
   };
+
+  const generateBackupCodes = useCallback(async () => {
+    setBackupCodes({ status: 'loading' });
+    const result = await api.generateBackupCodes();
+
+    if (result.status === 401) {
+      onSessionExpired();
+      return;
+    }
+
+    if (result.ok) {
+      setBackupCodes({ status: 'ready', data: result.data });
+      return;
+    }
+
+    setBackupCodes({ status: 'error', message: result.error });
+  }, [onSessionExpired]);
 
   return (
     <div className="app-shell">
@@ -2744,12 +2778,57 @@ export function DashboardPage({
             </button>
           </div>
         </section>
+
+        <section className="card card-wide section-gap" aria-labelledby="backup-title">
+          <div className="card-heading">
+            <div>
+              <p className="eyebrow">Recovery</p>
+              <h2 id="backup-title">Backup codes</h2>
+            </div>
+            {backupCodes.status !== 'ready' ? (
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => void generateBackupCodes()}
+                disabled={backupCodes.status === 'loading'}
+              >
+                {backupCodes.status === 'loading' ? 'Generating…' : 'Generate backup codes'}
+              </button>
+            ) : null}
+          </div>
+
+          <p className="muted small">
+            Codes are stored only as SHA-256 hashes and can be issued once. If you lose your
+            authenticator, a backup code is the only way back in without rotating the TOTP secret.
+            Save them offline before closing this page.
+          </p>
+
+          {backupCodes.status === 'error' ? (
+            <p className="form-error" role="alert">
+              {backupCodes.message}
+            </p>
+          ) : null}
+
+          {backupCodes.status === 'ready' ? (
+            <div className="backup-panel">
+              <p className="warning-text">Save these codes now. They will not be shown again.</p>
+              <ol className="backup-code-list">
+                {backupCodes.data.codes.map((code) => (
+                  <li key={code}>
+                    <code>{code}</code>
+                  </li>
+                ))}
+              </ol>
+              <p className="muted tiny">
+                Generated {formatDateTime(backupCodes.data.generatedAt)}. Each code works once.
+              </p>
+            </div>
+          ) : null}
+        </section>
       </main>
 
       <footer className="footer">
-        <span>
-          Phase 1 · Append-only ledger · no market-data provider · manual FX and valuations only
-        </span>
+        <span>Append-only ledger · CSV import · optional market data · manual valuations</span>
       </footer>
     </div>
   );
